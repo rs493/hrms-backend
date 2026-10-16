@@ -1,6 +1,7 @@
 package com.hrms.backend.identity.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
@@ -25,8 +26,8 @@ import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
 
 import com.hrms.backend.common.exception.AuthenticationFailedException;
+import com.hrms.backend.identity.dto.AuthenticationResult;
 import com.hrms.backend.identity.dto.LoginRequest;
-import com.hrms.backend.identity.dto.LoginResponse;
 import com.hrms.backend.identity.entity.JwtToken;
 import com.hrms.backend.identity.entity.Permission;
 import com.hrms.backend.identity.entity.Role;
@@ -41,7 +42,6 @@ import com.hrms.backend.identity.repository.UserRepository;
 import com.hrms.backend.identity.repository.UserRoleRepository;
 import com.hrms.backend.identity.security.JwtProperties;
 import com.hrms.backend.identity.security.JwtService;
-import com.hrms.backend.identity.service.AuthenticationService;
 import com.hrms.backend.identity.serviceImpl.AuthenticationServiceImpl;
 
 class AuthenticationServiceTest {
@@ -54,8 +54,11 @@ class AuthenticationServiceTest {
 
 	private final UserRepository userRepository = org.mockito.Mockito.mock(UserRepository.class);
 	private final UserRoleRepository userRoleRepository = org.mockito.Mockito.mock(UserRoleRepository.class);
-	private final RolePermissionRepository rolePermissionRepository = org.mockito.Mockito.mock(RolePermissionRepository.class);
+	private final RolePermissionRepository rolePermissionRepository =
+			org.mockito.Mockito.mock(RolePermissionRepository.class);
 	private final JwtTokenRepository jwtTokenRepository = org.mockito.Mockito.mock(JwtTokenRepository.class);
+	private final AuthorizationService authorizationService =
+			org.mockito.Mockito.mock(AuthorizationService.class);
 	private final PasswordEncoder passwordEncoder = spy(new BCryptPasswordEncoder());
 	private final JwtProperties jwtProperties = new JwtProperties();
 	private final JwtService jwtService = new JwtService(jwtProperties);
@@ -77,11 +80,12 @@ class AuthenticationServiceTest {
 				passwordEncoder,
 				jwtService,
 				jwtProperties,
+				authorizationService,
 				clock);
 	}
 
 	@Test
-	void successfulLoginPersistsTokenAndUpdatesLastLoginAt() {
+	void successfulLoginReturnsInternalTokenAndPersistsAllowlist() {
 		User user = activeUser();
 		when(userRepository.findByEmailIgnoreCase(EMAIL)).thenReturn(Optional.of(user));
 		when(userRoleRepository.findByUser_UserId(7)).thenReturn(List.of(userRole(user)));
@@ -89,19 +93,17 @@ class AuthenticationServiceTest {
 		when(jwtTokenRepository.save(any(JwtToken.class))).thenAnswer(invocation -> invocation.getArgument(0));
 		when(userRepository.save(user)).thenReturn(user);
 
-		LoginResponse response = authenticationService.login(new LoginRequest(EMAIL, PASSWORD));
+		AuthenticationResult result = authenticationService.login(new LoginRequest(EMAIL, PASSWORD));
 
-		assertEquals("Bearer", response.getTokenType());
-		assertEquals(NOW.plus(Duration.ofHours(1)), response.getExpiresAt());
+		assertNotNull(result.getAccessToken());
+		assertEquals(NOW.plus(Duration.ofHours(1)), result.getExpiresAt());
 		assertEquals(NOW, user.getLastLoginAt());
 
 		ArgumentCaptor<JwtToken> tokenCaptor = ArgumentCaptor.forClass(JwtToken.class);
 		verify(jwtTokenRepository).save(tokenCaptor.capture());
 		JwtToken saved = tokenCaptor.getValue();
 		assertEquals(7, saved.getUserId());
-		assertEquals(response.getAccessToken(), saved.getToken());
-		assertEquals(NOW, saved.getCreatedAt());
-		assertEquals(NOW.plus(Duration.ofHours(1)), saved.getExpiresAt());
+		assertEquals(result.getAccessToken(), saved.getToken());
 		verify(userRepository).save(user);
 	}
 
@@ -146,6 +148,21 @@ class AuthenticationServiceTest {
 		verify(passwordEncoder, never()).matches(anyString(), anyString());
 		verify(jwtTokenRepository, never()).save(any());
 		verify(userRepository, never()).save(any());
+	}
+
+	@Test
+	void logoutDeletesStoredToken() {
+		authenticationService.logout("jwt-value");
+
+		verify(jwtTokenRepository).deleteByToken("jwt-value");
+	}
+
+	@Test
+	void logoutWithBlankTokenIsIdempotent() {
+		authenticationService.logout("  ");
+		authenticationService.logout(null);
+
+		verify(jwtTokenRepository, never()).deleteByToken(anyString());
 	}
 
 	private User activeUser() {

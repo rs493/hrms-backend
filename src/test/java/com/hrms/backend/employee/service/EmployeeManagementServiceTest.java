@@ -24,16 +24,28 @@ import com.hrms.backend.employee.enums.EmployeeStatus;
 import com.hrms.backend.employee.enums.EmploymentType;
 import com.hrms.backend.employee.repository.EmployeeRepository;
 import com.hrms.backend.employee.serviceImpl.EmployeeManagementServiceImpl;
+import com.hrms.backend.organization.repository.DepartmentRepository;
+import com.hrms.backend.organization.repository.DesignationRepository;
+import com.hrms.backend.organization.repository.OfficeLocationRepository;
 
 class EmployeeManagementServiceTest {
 
 	private final EmployeeRepository employeeRepository = org.mockito.Mockito.mock(EmployeeRepository.class);
+	private final DepartmentRepository departmentRepository = org.mockito.Mockito.mock(DepartmentRepository.class);
+	private final DesignationRepository designationRepository =
+			org.mockito.Mockito.mock(DesignationRepository.class);
+	private final OfficeLocationRepository officeLocationRepository =
+			org.mockito.Mockito.mock(OfficeLocationRepository.class);
 
 	private EmployeeManagementService employeeManagementService;
 
 	@BeforeEach
 	void setUp() {
-		employeeManagementService = new EmployeeManagementServiceImpl(employeeRepository);
+		employeeManagementService = new EmployeeManagementServiceImpl(
+				employeeRepository,
+				departmentRepository,
+				designationRepository,
+				officeLocationRepository);
 	}
 
 	@Test
@@ -327,6 +339,31 @@ class EmployeeManagementServiceTest {
 	}
 
 	@Test
+	void markInvitedEmployeeInactive_fromInvitedSetsInactive() {
+		Employee employee = invitedEmployee(1, "E001");
+		when(employeeRepository.findById(1)).thenReturn(Optional.of(employee));
+		when(employeeRepository.save(any(Employee.class))).thenAnswer(invocation -> invocation.getArgument(0));
+
+		employeeManagementService.markInvitedEmployeeInactive(1);
+
+		ArgumentCaptor<Employee> captor = ArgumentCaptor.forClass(Employee.class);
+		verify(employeeRepository).save(captor.capture());
+		assertEquals(EmployeeStatus.INACTIVE, captor.getValue().getStatus());
+	}
+
+	@Test
+	void markInvitedEmployeeInactive_rejectsActiveEmployee() {
+		Employee employee = invitedEmployee(1, "E001");
+		employee.setStatus(EmployeeStatus.ACTIVE);
+		when(employeeRepository.findById(1)).thenReturn(Optional.of(employee));
+
+		assertThrows(
+				InvalidRequestException.class,
+				() -> employeeManagementService.markInvitedEmployeeInactive(1));
+		verify(employeeRepository, never()).save(any());
+	}
+
+	@Test
 	void getManagerForEmployee_returnsManager() {
 		Employee employee = invitedEmployee(2, "E002");
 		employee.setManagerId(1);
@@ -347,6 +384,28 @@ class EmployeeManagementServiceTest {
 		when(employeeRepository.findByManagerIdOrderByEmployeeCodeAsc(1)).thenReturn(reports);
 
 		assertEquals(reports, employeeManagementService.getEmployeesByManager(1));
+	}
+
+	@Test
+	void createEmployee_rejectsMissingDepartment() {
+		when(employeeRepository.existsByEmployeeCode("E020")).thenReturn(false);
+		when(departmentRepository.existsById(99)).thenReturn(false);
+
+		assertThrows(
+				ResourceNotFoundException.class,
+				() -> employeeManagementService.createEmployee(
+						"E020",
+						"Asha",
+						"Nair",
+						"8888888888",
+						99,
+						null,
+						null,
+						null,
+						null,
+						EmploymentType.FULL_TIME,
+						LocalDate.of(2026, 1, 1)));
+		verify(employeeRepository, never()).save(any());
 	}
 
 	private static Employee invitedEmployee(Integer id, String code) {

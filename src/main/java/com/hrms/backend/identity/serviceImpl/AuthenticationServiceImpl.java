@@ -12,10 +12,12 @@ import org.slf4j.LoggerFactory;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 
 import com.hrms.backend.common.exception.AuthenticationFailedException;
+import com.hrms.backend.identity.dto.AuthenticatedUserResponse;
+import com.hrms.backend.identity.dto.AuthenticationResult;
 import com.hrms.backend.identity.dto.LoginRequest;
-import com.hrms.backend.identity.dto.LoginResponse;
 import com.hrms.backend.identity.entity.JwtToken;
 import com.hrms.backend.identity.entity.RolePermission;
 import com.hrms.backend.identity.entity.User;
@@ -29,13 +31,12 @@ import com.hrms.backend.identity.repository.UserRoleRepository;
 import com.hrms.backend.identity.security.JwtProperties;
 import com.hrms.backend.identity.security.JwtService;
 import com.hrms.backend.identity.service.AuthenticationService;
+import com.hrms.backend.identity.service.AuthorizationService;
 
 @Service
 public class AuthenticationServiceImpl implements AuthenticationService {
 
 	private static final Logger log = LoggerFactory.getLogger(AuthenticationServiceImpl.class);
-
-	private static final String TOKEN_TYPE = "Bearer";
 
 	private final UserRepository userRepository;
 	private final UserRoleRepository userRoleRepository;
@@ -44,6 +45,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 	private final PasswordEncoder passwordEncoder;
 	private final JwtService jwtService;
 	private final JwtProperties jwtProperties;
+	private final AuthorizationService authorizationService;
 	private final Clock clock;
 
 	public AuthenticationServiceImpl(
@@ -54,6 +56,7 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 			PasswordEncoder passwordEncoder,
 			JwtService jwtService,
 			JwtProperties jwtProperties,
+			AuthorizationService authorizationService,
 			Clock clock) {
 		this.userRepository = userRepository;
 		this.userRoleRepository = userRoleRepository;
@@ -62,12 +65,13 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		this.passwordEncoder = passwordEncoder;
 		this.jwtService = jwtService;
 		this.jwtProperties = jwtProperties;
+		this.authorizationService = authorizationService;
 		this.clock = clock;
 	}
 
 	@Override
 	@Transactional
-	public LoginResponse login(LoginRequest request) {
+	public AuthenticationResult login(LoginRequest request) {
 		User user = userRepository.findByEmailIgnoreCase(request.getEmail().trim())
 				.orElseThrow(AuthenticationFailedException::new);
 		if (user.getStatus() != UserStatus.ACTIVE) {
@@ -95,7 +99,35 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 		user.setLastLoginAt(issuedAt);
 		userRepository.save(user);
 		log.info("User logged in: userId={}", user.getUserId());
-		return new LoginResponse(accessToken, TOKEN_TYPE, expiresAt);
+		return new AuthenticationResult(accessToken, expiresAt);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public AuthenticatedUserResponse getCurrentUser() {
+		Integer userId = authorizationService.getCurrentUserId();
+		User user = userRepository.findById(userId)
+				.orElseThrow(AuthenticationFailedException::new);
+		if (user.getStatus() != UserStatus.ACTIVE) {
+			throw new AuthenticationFailedException();
+		}
+		List<UserRole> userRoles = userRoleRepository.findByUser_UserId(userId);
+		return new AuthenticatedUserResponse(
+				user.getUserId(),
+				user.getEmail(),
+				roleNames(userRoles),
+				permissionCodes(userRoles),
+				null);
+	}
+
+	@Override
+	@Transactional
+	public void logout(String accessToken) {
+		if (!StringUtils.hasText(accessToken)) {
+			return;
+		}
+		jwtTokenRepository.deleteByToken(accessToken.trim());
+		log.info("Access token revoked on logout");
 	}
 
 	private Duration expiration() {

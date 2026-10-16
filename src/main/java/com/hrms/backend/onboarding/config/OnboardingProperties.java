@@ -1,6 +1,7 @@
 package com.hrms.backend.onboarding.config;
 
 import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.NestedConfigurationProperty;
 
 @ConfigurationProperties(prefix = "app.onboarding")
 public class OnboardingProperties {
@@ -9,7 +10,14 @@ public class OnboardingProperties {
 
 	private int activationTokenExpirationMinutes = 60;
 
-	private String mailFrom = "rangaram939@gmail.com";
+	/**
+	 * Active onboarding mail provider: {@code google-apps-script} or {@code logging}.
+	 * Bound from {@code HRMS_MAIL_PROVIDER}.
+	 */
+	private String mailProvider = "google-apps-script";
+
+	@NestedConfigurationProperty
+	private final GoogleAppsScriptRelayProperties relay = new GoogleAppsScriptRelayProperties();
 
 	public String getActivationBaseUrl() {
 		return activationBaseUrl;
@@ -27,11 +35,15 @@ public class OnboardingProperties {
 		this.activationTokenExpirationMinutes = activationTokenExpirationMinutes;
 	}
 
-	public String getMailFrom() {
-		return mailFrom;
+	public String getMailProvider() {
+		return mailProvider;
 	}
 
-	public void setMailFrom(String mailFrom) {
-		this.mailFrom = mailFrom;
+	public void setMailProvider(String mailProvider) {
+		this.mailProvider = mailProvider;
+	}
+
+	public GoogleAppsScriptRelayProperties getRelay() {
+		return relay;
 	}
 }

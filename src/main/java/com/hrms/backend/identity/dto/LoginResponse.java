@@ -2,37 +2,18 @@ package com.hrms.backend.identity.dto;
 
 import java.time.Instant;
 
+/**
+ * Public login response. Does not include the JWT (delivered via HttpOnly cookie).
+ */
 public class LoginResponse {
-
-	private String accessToken;
-
-	private String tokenType;
 
 	private Instant expiresAt;
 
 	public LoginResponse() {
 	}
 
-	public LoginResponse(String accessToken, String tokenType, Instant expiresAt) {
-		this.accessToken = accessToken;
-		this.tokenType = tokenType;
+	public LoginResponse(Instant expiresAt) {
 		this.expiresAt = expiresAt;
-	}
-
-	public String getAccessToken() {
-		return accessToken;
-	}
-
-	public void setAccessToken(String accessToken) {
-		this.accessToken = accessToken;
-	}
-
-	public String getTokenType() {
-		return tokenType;
-	}
-
-	public void setTokenType(String tokenType) {
-		this.tokenType = tokenType;
 	}
 
 	public Instant getExpiresAt() {

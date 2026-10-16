@@ -4,6 +4,7 @@ import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.Base64;
 import java.util.Locale;
+import java.util.Optional;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -97,6 +98,13 @@ public class UserManagementServiceImpl implements UserManagementService {
 
 	@Override
 	@Transactional(readOnly = true)
+	public Optional<User> findUserByEmail(String email) {
+		String normalizedEmail = normalizeEmail(email);
+		return userRepository.findByEmailIgnoreCase(normalizedEmail);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
 	public boolean existsByEmail(String email) {
 		return userRepository.existsByEmailIgnoreCase(normalizeEmail(email));
 	}
@@ -121,6 +129,16 @@ public class UserManagementServiceImpl implements UserManagementService {
 	@Transactional
 	public void deactivateUser(Integer userId) {
 		updateStatus(userId, UserStatus.INACTIVE);
+	}
+
+	@Override
+	@Transactional
+	public void markUserInvited(Integer userId) {
+		User user = requireUser(userId);
+		if (user.getStatus() != UserStatus.INACTIVE) {
+			throw new InvalidRequestException("Only INACTIVE users can be reopened as INVITED.");
+		}
+		updateStatus(userId, UserStatus.INVITED);
 	}
 
 	@Override

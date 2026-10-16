@@ -13,6 +13,8 @@ import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
 
+import com.hrms.backend.identity.repository.JwtTokenRepository;
+
 import io.jsonwebtoken.Claims;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -22,99 +24,78 @@ import jakarta.servlet.http.HttpServletResponse;
 @Component
 public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
-    private static final Logger log =
-            LoggerFactory.getLogger(JwtAuthenticationFilter.class);
+	private static final Logger log = LoggerFactory.getLogger(JwtAuthenticationFilter.class);
 
-    private static final String AUTHORIZATION_HEADER = "Authorization";
+	private final JwtService jwtService;
+	private final JwtTokenRepository jwtTokenRepository;
+	private final AuthCookieService authCookieService;
 
-    private static final String BEARER_PREFIX = "Bearer ";
+	public JwtAuthenticationFilter(
+			JwtService jwtService,
+			JwtTokenRepository jwtTokenRepository,
+			AuthCookieService authCookieService) {
+		this.jwtService = jwtService;
+		this.jwtTokenRepository = jwtTokenRepository;
+		this.authCookieService = authCookieService;
+	}
 
-    private final JwtService jwtService;
+	@Override
+	protected void doFilterInternal(
+			HttpServletRequest request,
+			HttpServletResponse response,
+			FilterChain filterChain)
+			throws ServletException, IOException {
 
-    public JwtAuthenticationFilter(JwtService jwtService) {
-        this.jwtService = jwtService;
-    }
+		String token = authCookieService.readAccessToken(request);
+		if (!StringUtils.hasText(token)) {
+			filterChain.doFilter(request, response);
+			return;
+		}
 
-    @Override
-    protected void doFilterInternal(
-            HttpServletRequest request,
-            HttpServletResponse response,
-            FilterChain filterChain)
-            throws ServletException, IOException {
+		try {
+			Claims claims = jwtService.parseAndValidateToken(token);
 
-        String authorizationHeader =
-                request.getHeader(AUTHORIZATION_HEADER);
+			if (!jwtTokenRepository.existsByToken(token)) {
+				SecurityContextHolder.clearContext();
+				log.warn("JWT authentication failed: token not found or revoked");
+				filterChain.doFilter(request, response);
+				return;
+			}
 
-        if (!StringUtils.hasText(authorizationHeader)
-                || !authorizationHeader.startsWith(BEARER_PREFIX)) {
+			String userId = claims.getSubject();
+			String email = claims.get("email", String.class);
 
-            filterChain.doFilter(request, response);
-            return;
-        }
+			@SuppressWarnings("unchecked")
+			List<String> roles = claims.get("roles", List.class);
 
-        String token =
-                authorizationHeader
-                        .substring(BEARER_PREFIX.length())
-                        .trim();
+			@SuppressWarnings("unchecked")
+			List<String> permissions = claims.get("permissions", List.class);
 
-        if (!StringUtils.hasText(token)) {
-            filterChain.doFilter(request, response);
-            return;
-        }
+			if (StringUtils.hasText(userId)) {
+				List<SimpleGrantedAuthority> authorities = new ArrayList<>();
 
-        try {
-            Claims claims = jwtService.parseAndValidateToken(token);
+				if (roles != null) {
+					roles.forEach(role ->
+							authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+				}
 
-            String userId = claims.getSubject();
+				if (permissions != null) {
+					permissions.forEach(permission ->
+							authorities.add(new SimpleGrantedAuthority("PERM_" + permission)));
+				}
 
-            String email = claims.get("email", String.class);
+				UsernamePasswordAuthenticationToken authentication =
+						new UsernamePasswordAuthenticationToken(userId, null, authorities);
+				authentication.setDetails(email);
+				SecurityContextHolder.getContext().setAuthentication(authentication);
+			} else {
+				SecurityContextHolder.clearContext();
+			}
+		} catch (RuntimeException exception) {
+			SecurityContextHolder.clearContext();
+			log.warn("JWT authentication failed");
+		}
 
-            List<String> roles =
-                    claims.get("roles", List.class);
-
-            List<String> permissions =
-                    claims.get("permissions", List.class);
-
-            if (StringUtils.hasText(userId)) {
-
-                List<SimpleGrantedAuthority> authorities =
-                        new ArrayList<>();
-
-                if (roles != null) {
-                    roles.forEach(role ->
-                            authorities.add(
-                                    new SimpleGrantedAuthority(
-                                            "ROLE_" + role)));
-                }
-
-                if (permissions != null) {
-                    permissions.forEach(permission ->
-                            authorities.add(
-                                    new SimpleGrantedAuthority(
-                                            "PERM_" + permission)));
-                }
-
-                UsernamePasswordAuthenticationToken authentication =
-                        new UsernamePasswordAuthenticationToken(
-                                userId,
-                                null,
-                                authorities);
-
-                authentication.setDetails(email);
-
-                SecurityContextHolder
-                        .getContext()
-                        .setAuthentication(authentication);
-
-            } else {
-                SecurityContextHolder.clearContext();
-            }
-
-        } catch (RuntimeException exception) {
-            SecurityContextHolder.clearContext();
-            log.warn("JWT authentication failed");
-        }
-
-        filterChain.doFilter(request, response);
-    }
+		filterChain.doFilter(request, response);
+	}
 }

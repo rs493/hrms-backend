@@ -9,17 +9,23 @@ import java.time.Instant;
 import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.transaction.support.TransactionSynchronization;
-import org.springframework.transaction.support.TransactionSynchronizationManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.util.StringUtils;
 
 import com.hrms.backend.common.exception.InvalidRequestException;
+import com.hrms.backend.common.exception.MailDeliveryException;
+import com.hrms.backend.common.exception.ResourceConflictException;
 import com.hrms.backend.employee.entity.Employee;
+import com.hrms.backend.employee.enums.EmployeeStatus;
 import com.hrms.backend.employee.service.EmployeeManagementService;
 import com.hrms.backend.identity.entity.User;
 import com.hrms.backend.identity.enums.RoleName;
@@ -47,6 +53,12 @@ public class OnboardingServiceImpl implements OnboardingService {
 	private static final String INVALID_ACTIVATION_TOKEN_MESSAGE =
 			"Activation token is invalid or has expired.";
 
+	private static final String MAIL_FAILED_MESSAGE =
+			"Invite created but email failed; invite was cancelled. Retry onboarding.";
+
+	private static final String RESEND_MAIL_FAILED_MESSAGE =
+			"Invite email failed; invite was cancelled. Retry onboarding or resend after fixing mail.";
+
 	private final EmployeeManagementService employeeManagementService;
 	private final UserManagementService userManagementService;
 	private final RoleService roleService;
@@ -54,6 +66,7 @@ public class OnboardingServiceImpl implements OnboardingService {
 	private final OnboardingMailService onboardingMailService;
 	private final OnboardingProperties onboardingProperties;
 	private final UserActivationTokenRepository userActivationTokenRepository;
+	private final TransactionTemplate transactionTemplate;
 	private final SecureRandom secureRandom = new SecureRandom();
 
 	public OnboardingServiceImpl(
@@ -63,7 +76,8 @@ public class OnboardingServiceImpl implements OnboardingService {
 			AuthorizationService authorizationService,
 			OnboardingMailService onboardingMailService,
 			OnboardingProperties onboardingProperties,
-			UserActivationTokenRepository userActivationTokenRepository) {
+			UserActivationTokenRepository userActivationTokenRepository,
+			PlatformTransactionManager transactionManager) {
 		this.employeeManagementService = employeeManagementService;
 		this.userManagementService = userManagementService;
 		this.roleService = roleService;
@@ -71,54 +85,30 @@ public class OnboardingServiceImpl implements OnboardingService {
 		this.onboardingMailService = onboardingMailService;
 		this.onboardingProperties = onboardingProperties;
 		this.userActivationTokenRepository = userActivationTokenRepository;
+		this.transactionTemplate = new TransactionTemplate(transactionManager);
 	}
 
 	@Override
-	@Transactional
 	public OnboardingResponse onboard(OnboardingRequest request) {
-		if (request == null) {
-			throw new InvalidRequestException("Onboarding request is required.");
+		CreatedInvite created = transactionTemplate.execute(status -> createInvite(request));
+		if (created == null) {
+			throw new IllegalStateException("Invite creation returned no result.");
 		}
-		RoleName role = requireOnboardableRole(request.getRole());
-		authorizeOnboarding(role);
-		roleService.getRoleByName(role);
+		sendInviteEmailOrCompensate(created, MAIL_FAILED_MESSAGE);
+		return toResponse(created);
+	}
 
-		Employee employee = employeeManagementService.createEmployee(
-				request.getEmployeeCode(),
-				request.getFirstName(),
-				request.getLastName(),
-				request.getPhone(),
-				request.getDepartmentId(),
-				request.getDesignationId(),
-				request.getLocationId(),
-				request.getShiftId(),
-				request.getManagerId(),
-				request.getEmploymentType(),
-				request.getJoiningDate());
-
-		User user = userManagementService.createInvitedAccount(request.getEmail(), employee);
-		roleService.assignRoleToUser(user.getUserId(), role);
-
-		String rawActivationToken = generateActivationToken();
-		persistActivationToken(user, rawActivationToken);
-
-		String activationLink = buildActivationLink(rawActivationToken);
-		scheduleOnboardingEmail(user.getEmail(), activationLink);
-
-		log.info(
-				"Onboarding completed: employeeId={} userId={} role={}",
-				employee.getEmployeeId(),
-				user.getUserId(),
-				role);
-
-		return new OnboardingResponse(
-				employee.getEmployeeId(),
-				user.getUserId(),
-				employee.getEmployeeCode(),
-				user.getEmail(),
-				employee.getStatus(),
-				user.getStatus(),
-				role);
+	@Override
+	public OnboardingResponse resendInvite(Integer userId) {
+		if (userId == null) {
+			throw new InvalidRequestException("User id is required.");
+		}
+		CreatedInvite created = transactionTemplate.execute(status -> rotateInviteToken(userId));
+		if (created == null) {
+			throw new IllegalStateException("Invite resend returned no result.");
+		}
+		sendInviteEmailOrCompensate(created, RESEND_MAIL_FAILED_MESSAGE);
+		return toResponse(created);
 	}
 
 	@Override
@@ -181,6 +171,214 @@ public class OnboardingServiceImpl implements OnboardingService {
 				activatedUser.getStatus());
 	}
 
+	@Override
+	public int expireAbandonedInvites() {
+		Instant now = Instant.now();
+		List<Integer> userIds = userActivationTokenRepository.findInvitedUserIdsWithNoValidActivationToken(now);
+		int expiredCount = 0;
+		for (Integer userId : userIds) {
+			Boolean expired = transactionTemplate.execute(status -> expireInviteIfStillAbandoned(userId, now));
+			if (Boolean.TRUE.equals(expired)) {
+				expiredCount++;
+			}
+		}
+		if (expiredCount > 0) {
+			log.info("Expired {} abandoned onboarding invite(s)", expiredCount);
+		}
+		return expiredCount;
+	}
+
+	private CreatedInvite createInvite(OnboardingRequest request) {
+		if (request == null) {
+			throw new InvalidRequestException("Onboarding request is required.");
+		}
+		RoleName role = requireOnboardableRole(request.getRole());
+		authorizeOnboarding(role);
+		roleService.getRoleByName(role);
+
+		Optional<User> existingUser = userManagementService.findUserByEmail(request.getEmail());
+		if (existingUser.isPresent()) {
+			return reopenInvite(existingUser.get(), request, role);
+		}
+
+		Employee employee = employeeManagementService.createEmployee(
+				request.getEmployeeCode(),
+				request.getFirstName(),
+				request.getLastName(),
+				request.getPhone(),
+				request.getDepartmentId(),
+				request.getDesignationId(),
+				request.getLocationId(),
+				request.getShiftId(),
+				request.getManagerId(),
+				request.getEmploymentType(),
+				request.getJoiningDate());
+
+		User user = userManagementService.createInvitedAccount(request.getEmail(), employee);
+		roleService.assignRoleToUser(user.getUserId(), role);
+
+		String rawActivationToken = generateActivationToken();
+		persistActivationToken(user, rawActivationToken);
+		String activationLink = buildActivationLink(rawActivationToken);
+
+		log.info(
+				"Onboarding completed: employeeId={} userId={} role={}",
+				employee.getEmployeeId(),
+				user.getUserId(),
+				role);
+
+		return new CreatedInvite(employee, user, role, activationLink);
+	}
+
+	private CreatedInvite reopenInvite(User existingUser, OnboardingRequest request, RoleName role) {
+		if (existingUser.getStatus() != UserStatus.INACTIVE) {
+			throw new ResourceConflictException("A user with this email already exists.");
+		}
+		Employee employee = existingUser.getEmployee();
+		if (employee == null
+				|| employee.getEmployeeId() == null
+				|| employee.getStatus() != EmployeeStatus.INACTIVE) {
+			throw new ResourceConflictException("A user with this email already exists.");
+		}
+		if (userActivationTokenRepository.existsByUserUserIdAndUsedAtIsNotNull(existingUser.getUserId())) {
+			throw new ResourceConflictException("A user with this email already exists.");
+		}
+
+		Employee updatedEmployee = employeeManagementService.updateEmployeeForReinvite(
+				employee.getEmployeeId(),
+				request.getEmployeeCode(),
+				request.getFirstName(),
+				request.getLastName(),
+				request.getPhone(),
+				request.getDepartmentId(),
+				request.getDesignationId(),
+				request.getLocationId(),
+				request.getShiftId(),
+				request.getManagerId(),
+				request.getEmploymentType(),
+				request.getJoiningDate());
+
+		employeeManagementService.markInactiveEmployeeInvited(updatedEmployee.getEmployeeId());
+		userManagementService.markUserInvited(existingUser.getUserId());
+		roleService.updateUserRoles(existingUser.getUserId(), Set.of(role));
+		invalidateUnusedTokens(existingUser.getUserId());
+
+		User reopenedUser = userManagementService.getUserById(existingUser.getUserId());
+		Employee reopenedEmployee = employeeManagementService.getEmployeeById(updatedEmployee.getEmployeeId());
+
+		String rawActivationToken = generateActivationToken();
+		persistActivationToken(reopenedUser, rawActivationToken);
+		String activationLink = buildActivationLink(rawActivationToken);
+
+		log.info(
+				"Onboarding reopened: employeeId={} userId={} role={}",
+				reopenedEmployee.getEmployeeId(),
+				reopenedUser.getUserId(),
+				role);
+
+		return new CreatedInvite(reopenedEmployee, reopenedUser, role, activationLink);
+	}
+
+	private CreatedInvite rotateInviteToken(Integer userId) {
+		User user = userManagementService.getUserById(userId);
+		if (user.getStatus() != UserStatus.INVITED) {
+			throw new InvalidRequestException("Only INVITED users can receive a resent invite.");
+		}
+		Employee employee = user.getEmployee();
+		if (employee == null || employee.getEmployeeId() == null || employee.getStatus() != EmployeeStatus.INVITED) {
+			throw new InvalidRequestException("Only INVITED employees can receive a resent invite.");
+		}
+
+		RoleName role = requireAssignedOnboardableRole(user.getUserId());
+		authorizeOnboarding(role);
+
+		invalidateUnusedTokens(user.getUserId());
+		String rawActivationToken = generateActivationToken();
+		persistActivationToken(user, rawActivationToken);
+		String activationLink = buildActivationLink(rawActivationToken);
+
+		log.info(
+				"Onboarding invite resent: employeeId={} userId={} role={}",
+				employee.getEmployeeId(),
+				user.getUserId(),
+				role);
+
+		return new CreatedInvite(employee, user, role, activationLink);
+	}
+
+	private Boolean expireInviteIfStillAbandoned(Integer userId, Instant now) {
+		User user = userManagementService.getUserById(userId);
+		if (user.getStatus() != UserStatus.INVITED) {
+			return false;
+		}
+		boolean hasValidToken = userActivationTokenRepository.findByUserUserId(userId).stream()
+				.anyMatch(token -> !token.isUsed() && !token.isExpired(now));
+		if (hasValidToken) {
+			return false;
+		}
+		Employee employee = user.getEmployee();
+		if (employee == null || employee.getEmployeeId() == null) {
+			invalidateUnusedTokens(userId);
+			userManagementService.deactivateUser(userId);
+			return true;
+		}
+		if (employee.getStatus() == EmployeeStatus.INVITED) {
+			employeeManagementService.markInvitedEmployeeInactive(employee.getEmployeeId());
+		}
+		invalidateUnusedTokens(userId);
+		userManagementService.deactivateUser(userId);
+		return true;
+	}
+
+	private void sendInviteEmailOrCompensate(CreatedInvite created, String failureMessage) {
+		try {
+			onboardingMailService.sendOnboardingEmail(created.user().getEmail(), created.activationLink());
+		} catch (RuntimeException exception) {
+			log.error("Failed to send onboarding email to {}", created.user().getEmail(), exception);
+			transactionTemplate.executeWithoutResult(status -> compensateInvite(
+					created.user().getUserId(),
+					created.employee().getEmployeeId()));
+			throw new MailDeliveryException(failureMessage, exception);
+		}
+	}
+
+	private void compensateInvite(Integer userId, Integer employeeId) {
+		invalidateUnusedTokens(userId);
+		User user = userManagementService.getUserById(userId);
+		if (user.getStatus() == UserStatus.INVITED) {
+			userManagementService.deactivateUser(userId);
+		}
+		Employee employee = employeeManagementService.getEmployeeById(employeeId);
+		if (employee.getStatus() == EmployeeStatus.INVITED) {
+			employeeManagementService.markInvitedEmployeeInactive(employeeId);
+		}
+		log.info("Compensated failed invite: employeeId={} userId={}", employeeId, userId);
+	}
+
+	private void invalidateUnusedTokens(Integer userId) {
+		Instant now = Instant.now();
+		List<UserActivationToken> tokens = userActivationTokenRepository.findByUserUserId(userId);
+		for (UserActivationToken token : tokens) {
+			if (!token.isUsed()) {
+				token.setUsedAt(now);
+				userActivationTokenRepository.save(token);
+			}
+		}
+	}
+
+	private RoleName requireAssignedOnboardableRole(Integer userId) {
+		List<RoleName> roles = roleService.getRolesForUser(userId);
+		for (RoleName role : roles) {
+			if (role == RoleName.ADMIN
+					|| role == RoleName.HR
+					|| role == RoleName.MANAGER
+					|| role == RoleName.EMPLOYEE) {
+				return role;
+			}
+		}
+		throw new InvalidRequestException("User does not have an onboardable role for resend.");
+	}
+
 	private RoleName requireOnboardableRole(RoleName role) {
 		if (role == null) {
 			throw new InvalidRequestException("Role is required.");
@@ -241,24 +439,21 @@ public class OnboardingServiceImpl implements OnboardingService {
 		return baseUrl + separator + "token=" + encodedToken;
 	}
 
-	private void scheduleOnboardingEmail(String email, String activationLink) {
-		if (!TransactionSynchronizationManager.isSynchronizationActive()) {
-			sendOnboardingEmailSafely(email, activationLink);
-			return;
-		}
-		TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
-			@Override
-			public void afterCommit() {
-				sendOnboardingEmailSafely(email, activationLink);
-			}
-		});
+	private OnboardingResponse toResponse(CreatedInvite created) {
+		return new OnboardingResponse(
+				created.employee().getEmployeeId(),
+				created.user().getUserId(),
+				created.employee().getEmployeeCode(),
+				created.user().getEmail(),
+				created.employee().getStatus(),
+				created.user().getStatus(),
+				created.role());
 	}
 
-	private void sendOnboardingEmailSafely(String email, String activationLink) {
-		try {
-			onboardingMailService.sendOnboardingEmail(email, activationLink);
-		} catch (RuntimeException exception) {
-			log.error("Failed to send onboarding email to {}", email, exception);
-		}
+	private record CreatedInvite(
+			Employee employee,
+			User user,
+			RoleName role,
+			String activationLink) {
 	}
 }

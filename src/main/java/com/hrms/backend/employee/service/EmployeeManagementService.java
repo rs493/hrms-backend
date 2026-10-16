@@ -50,4 +50,28 @@ public interface EmployeeManagementService {
 	 * Not part of the public Employee Management deactivate/CRUD lifecycle API.
 	 */
 	void markInvitedEmployeeActive(Integer employeeId);
+
+	/**
+	 * Cancels or expires an invite by transitioning an INVITED employee to INACTIVE.
+	 */
+	void markInvitedEmployeeInactive(Integer employeeId);
+
+	/**
+	 * Reopens a cancelled/expired invite by transitioning an INACTIVE employee to INVITED.
+	 */
+	void markInactiveEmployeeInvited(Integer employeeId);
+
+	Employee updateEmployeeForReinvite(
+			Integer employeeId,
+			String employeeCode,
+			String firstName,
+			String lastName,
+			String phone,
+			Integer departmentId,
+			Integer designationId,
+			Integer locationId,
+			Integer shiftId,
+			Integer managerId,
+			EmploymentType employmentType,
+			LocalDate joiningDate);
 }

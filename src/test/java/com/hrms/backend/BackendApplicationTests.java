@@ -12,12 +12,24 @@ import com.hrms.backend.identity.repository.RoleRepository;
 import com.hrms.backend.identity.repository.UserRepository;
 import com.hrms.backend.identity.repository.UserRoleRepository;
 import com.hrms.backend.onboarding.repository.UserActivationTokenRepository;
+import com.hrms.backend.organization.repository.DepartmentRepository;
+import com.hrms.backend.organization.repository.DesignationRepository;
+import com.hrms.backend.organization.repository.OfficeLocationRepository;
 
 @SpringBootTest
 class BackendApplicationTests {
 
 	@MockitoBean
 	private EmployeeRepository employeeRepository;
+
+	@MockitoBean
+	private DepartmentRepository departmentRepository;
+
+	@MockitoBean
+	private DesignationRepository designationRepository;
+
+	@MockitoBean
+	private OfficeLocationRepository officeLocationRepository;
 
 	@MockitoBean
 	private PermissionRepository permissionRepository;

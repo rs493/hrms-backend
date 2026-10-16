@@ -1,6 +1,7 @@
 package com.hrms.backend.onboarding.controller;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
@@ -29,6 +30,12 @@ public class OnboardingController {
 	@ResponseStatus(HttpStatus.CREATED)
 	public OnboardingResponse onboard(@Valid @RequestBody OnboardingRequest request) {
 		return onboardingService.onboard(request);
+	}
+
+	@PostMapping("/onboarding/users/{userId}/resend")
+	@ResponseStatus(HttpStatus.OK)
+	public OnboardingResponse resendInvite(@PathVariable Integer userId) {
+		return onboardingService.resendInvite(userId);
 	}
 
 	@PostMapping("/onboarding/activate")

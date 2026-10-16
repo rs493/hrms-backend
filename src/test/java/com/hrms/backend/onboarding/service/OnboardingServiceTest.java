@@ -18,14 +18,21 @@ import java.security.MessageDigest;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Optional;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.springframework.security.access.AccessDeniedException;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.TransactionDefinition;
+import org.springframework.transaction.TransactionException;
+import org.springframework.transaction.support.SimpleTransactionStatus;
 
 import com.hrms.backend.common.exception.InvalidRequestException;
+import com.hrms.backend.common.exception.MailDeliveryException;
 import com.hrms.backend.common.exception.ResourceConflictException;
 import com.hrms.backend.common.exception.ResourceNotFoundException;
 import com.hrms.backend.employee.entity.Employee;
@@ -76,7 +83,9 @@ class OnboardingServiceTest {
 				authorizationService,
 				onboardingMailService,
 				onboardingProperties,
-				userActivationTokenRepository);
+				userActivationTokenRepository,
+				new ImmediateTransactionManager());
+		when(userManagementService.findUserByEmail(any())).thenReturn(Optional.empty());
 	}
 
 	@Test
@@ -99,6 +108,7 @@ class OnboardingServiceTest {
 		verify(userActivationTokenRepository).save(any(UserActivationToken.class));
 		verify(authorizationService).requirePermission("EMPLOYEE_CREATE");
 		verify(userManagementService).createInvitedAccount("raja@hrms.com", employee);
+		verify(onboardingMailService).sendOnboardingEmail(eq("raja@hrms.com"), any());
 	}
 
 	@Test
@@ -292,6 +302,105 @@ class OnboardingServiceTest {
 				.thenThrow(new RuntimeException("token save failed"));
 
 		assertThrows(RuntimeException.class, () -> onboardingService.onboard(request));
+		verify(onboardingMailService, never()).sendOnboardingEmail(any(), any());
+	}
+
+	@Test
+	void onboard_compensatesWhenMailFails() {
+		OnboardingRequest request = request(RoleName.EMPLOYEE);
+		Employee employee = employee(10, "EMP001");
+		User user = user(20, "raja@hrms.com", employee);
+		stubSuccessfulOnboarding(RoleName.EMPLOYEE, "EMPLOYEE_CREATE", employee, user);
+		doThrow(new RuntimeException("mail relay down"))
+				.when(onboardingMailService)
+				.sendOnboardingEmail(eq("raja@hrms.com"), any());
+		when(userManagementService.getUserById(20)).thenReturn(user);
+		when(employeeManagementService.getEmployeeById(10)).thenReturn(employee);
+		when(userActivationTokenRepository.findByUserUserId(20)).thenReturn(List.of());
+
+		MailDeliveryException exception =
+				assertThrows(MailDeliveryException.class, () -> onboardingService.onboard(request));
+
+		assertTrue(exception.getMessage().contains("invite was cancelled"));
+		verify(userManagementService).deactivateUser(20);
+		verify(employeeManagementService).markInvitedEmployeeInactive(10);
+	}
+
+	@Test
+	void onboard_reopensNeverActivatedInactiveInvite() {
+		OnboardingRequest request = request(RoleName.EMPLOYEE);
+		Employee inactiveEmployee = employee(10, "EMP001");
+		inactiveEmployee.setStatus(EmployeeStatus.INACTIVE);
+		User inactiveUser = user(20, "raja@hrms.com", inactiveEmployee);
+		inactiveUser.setStatus(UserStatus.INACTIVE);
+
+		Employee invitedEmployee = employee(10, "EMP001");
+		User invitedUser = user(20, "raja@hrms.com", invitedEmployee);
+
+		org.mockito.Mockito.doNothing().when(authorizationService).requirePermission("EMPLOYEE_CREATE");
+		when(roleService.getRoleByName(RoleName.EMPLOYEE)).thenReturn(new Role(RoleName.EMPLOYEE));
+		when(userManagementService.findUserByEmail("raja@hrms.com")).thenReturn(Optional.of(inactiveUser));
+		when(userActivationTokenRepository.existsByUserUserIdAndUsedAtIsNotNull(20)).thenReturn(false);
+		when(employeeManagementService.updateEmployeeForReinvite(
+				eq(10),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any()))
+				.thenReturn(inactiveEmployee);
+		when(userManagementService.getUserById(20)).thenReturn(invitedUser);
+		when(employeeManagementService.getEmployeeById(10)).thenReturn(invitedEmployee);
+		when(userActivationTokenRepository.findByUserUserId(20)).thenReturn(List.of());
+		when(userActivationTokenRepository.save(any(UserActivationToken.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+
+		OnboardingResponse response = onboardingService.onboard(request);
+
+		assertEquals(20, response.getUserId());
+		assertEquals(10, response.getEmployeeId());
+		verify(employeeManagementService).markInactiveEmployeeInvited(10);
+		verify(userManagementService).markUserInvited(20);
+		verify(roleService).updateUserRoles(20, Set.of(RoleName.EMPLOYEE));
+		verify(employeeManagementService, never()).createEmployee(
+				any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any());
+		verify(onboardingMailService).sendOnboardingEmail(eq("raja@hrms.com"), any());
+	}
+
+	@Test
+	void resendInvite_rotatesTokenAndSendsMail() {
+		Employee employee = employee(10, "EMP001");
+		User user = user(20, "raja@hrms.com", employee);
+		when(userManagementService.getUserById(20)).thenReturn(user);
+		when(roleService.getRolesForUser(20)).thenReturn(List.of(RoleName.EMPLOYEE));
+		org.mockito.Mockito.doNothing().when(authorizationService).requirePermission("EMPLOYEE_CREATE");
+		when(userActivationTokenRepository.findByUserUserId(20)).thenReturn(List.of());
+		when(userActivationTokenRepository.save(any(UserActivationToken.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+
+		OnboardingResponse response = onboardingService.resendInvite(20);
+
+		assertEquals(20, response.getUserId());
+		assertEquals(RoleName.EMPLOYEE, response.getRole());
+		verify(userActivationTokenRepository).save(any(UserActivationToken.class));
+		verify(onboardingMailService).sendOnboardingEmail(eq("raja@hrms.com"), any());
+	}
+
+	@Test
+	void resendInvite_rejectsNonInvitedUser() {
+		Employee employee = employee(10, "EMP001");
+		employee.setStatus(EmployeeStatus.ACTIVE);
+		User user = user(20, "raja@hrms.com", employee);
+		user.setStatus(UserStatus.ACTIVE);
+		when(userManagementService.getUserById(20)).thenReturn(user);
+
+		assertThrows(InvalidRequestException.class, () -> onboardingService.resendInvite(20));
 		verify(onboardingMailService, never()).sendOnboardingEmail(any(), any());
 	}
 
@@ -530,5 +639,24 @@ class OnboardingServiceTest {
 	private static String extractToken(String activationLink) {
 		int index = activationLink.indexOf("token=");
 		return activationLink.substring(index + "token=".length());
+	}
+
+	private static final class ImmediateTransactionManager implements PlatformTransactionManager {
+
+		@Override
+		public org.springframework.transaction.TransactionStatus getTransaction(
+				TransactionDefinition definition) throws TransactionException {
+			return new SimpleTransactionStatus();
+		}
+
+		@Override
+		public void commit(org.springframework.transaction.TransactionStatus status)
+				throws TransactionException {
+		}
+
+		@Override
+		public void rollback(org.springframework.transaction.TransactionStatus status)
+				throws TransactionException {
+		}
 	}
 }

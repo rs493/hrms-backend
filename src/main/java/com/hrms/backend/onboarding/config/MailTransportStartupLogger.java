@@ -4,15 +4,12 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
-import org.springframework.core.NestedExceptionUtils;
-import org.springframework.core.env.Environment;
-import org.springframework.mail.javamail.JavaMailSender;
-import org.springframework.mail.javamail.JavaMailSenderImpl;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 
 import com.hrms.backend.onboarding.service.OnboardingMailService;
-import com.hrms.backend.onboarding.serviceImpl.SmtpOnboardingMailService;
+import com.hrms.backend.onboarding.serviceImpl.GoogleAppsScriptOnboardingMailService;
+import com.hrms.backend.onboarding.serviceImpl.LoggingOnboardingMailService;
 
 @Component
 public class MailTransportStartupLogger implements ApplicationRunner {
@@ -20,56 +17,48 @@ public class MailTransportStartupLogger implements ApplicationRunner {
 	private static final Logger log = LoggerFactory.getLogger(MailTransportStartupLogger.class);
 
 	private final OnboardingMailService onboardingMailService;
-	private final Environment environment;
-	private final JavaMailSender mailSender;
+	private final OnboardingProperties onboardingProperties;
 
 	public MailTransportStartupLogger(
 			OnboardingMailService onboardingMailService,
-			Environment environment,
-			JavaMailSender mailSender) {
+			OnboardingProperties onboardingProperties) {
 		this.onboardingMailService = onboardingMailService;
-		this.environment = environment;
-		this.mailSender = mailSender;
+		this.onboardingProperties = onboardingProperties;
 	}
 
 	@Override
 	public void run(ApplicationArguments args) {
-		boolean smtpBeanActive = onboardingMailService instanceof SmtpOnboardingMailService;
-		String username = environment.getProperty("spring.mail.username", "");
-		String host = environment.getProperty("spring.mail.host", "");
-		boolean passwordPresent = StringUtils.hasText(environment.getProperty("spring.mail.password"));
+		String provider = onboardingProperties.getMailProvider();
+		boolean relayConfigured = onboardingProperties.getRelay().isConfigured();
+		boolean googleActive = onboardingMailService instanceof GoogleAppsScriptOnboardingMailService;
+		boolean loggingActive = onboardingMailService instanceof LoggingOnboardingMailService;
+
+		boolean relayUrlConfigured = StringUtils.hasText(onboardingProperties.getRelay().getUrl());
+		boolean relaySecretConfigured = StringUtils.hasText(onboardingProperties.getRelay().getSecret());
 
 		log.info(
-				"Onboarding mail transport={} smtpActive={} host={} username={} passwordConfigured={}",
+				"Onboarding mail transport={} provider={} relayUrlConfigured={} relaySecretConfigured={}",
 				onboardingMailService.getClass().getSimpleName(),
-				smtpBeanActive,
-				host,
-				username,
-				passwordPresent);
+				provider,
+				relayUrlConfigured,
+				relaySecretConfigured);
 
-		if (!smtpBeanActive) {
-			log.warn(
-					"Onboarding emails will NOT be sent by SMTP. Ensure config/mail-secrets.yml is loaded "
-							+ "(spring.mail.host + spring.mail.password), start the app from hrms-backend, "
-							+ "then restart.");
-			return;
+		if (googleActive && relayConfigured) {
+			log.info(
+					"Google Apps Script onboarding mail is active. "
+							+ "Activation emails will be posted to the configured relay URL.");
 		}
-
-		if (mailSender instanceof JavaMailSenderImpl sender) {
-			try {
-				sender.testConnection();
-				log.info("SMTP connection test succeeded for {}@{}:{}", username, host, sender.getPort());
-			} catch (Exception exception) {
-				Throwable root = NestedExceptionUtils.getMostSpecificCause(exception);
-				log.error(
-						"SMTP connection test FAILED for {}@{}:{} — {}: {}. "
-								+ "Create a new Gmail App Password and update config/mail-secrets.yml.",
-						username,
-						host,
-						sender.getPort(),
-						root.getClass().getSimpleName(),
-						root.getMessage());
-			}
+		if (googleActive && !relayConfigured) {
+			log.error(
+					"Google Apps Script mail bean is active but relay URL/secret are incomplete. "
+							+ "Set app.onboarding.relay.url and app.onboarding.relay.secret "
+							+ "(or HRMS_RELAY_URL / HRMS_RELAY_SECRET), e.g. in config/mail-secrets.yml.");
+		}
+		if (loggingActive) {
+			log.warn(
+					"Onboarding emails are logged only (mail-provider=logging). "
+							+ "Set HRMS_MAIL_PROVIDER=google-apps-script (or remove the override) "
+							+ "and configure the relay URL/secret to deliver real email.");
 		}
 	}
 }

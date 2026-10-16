@@ -9,5 +9,9 @@ public interface OnboardingService {
 
 	OnboardingResponse onboard(OnboardingRequest request);
 
+	OnboardingResponse resendInvite(Integer userId);
+
 	ActivationResponse activate(ActivationRequest request);
+
+	int expireAbandonedInvites();
 }

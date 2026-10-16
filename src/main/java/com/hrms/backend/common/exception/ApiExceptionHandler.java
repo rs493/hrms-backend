@@ -74,6 +74,13 @@ public class ApiExceptionHandler {
 				.body(new ErrorResponse(HttpStatus.CONFLICT.value(), exception.getMessage(), List.of()));
 	}
 
+	@ExceptionHandler(MailDeliveryException.class)
+	public ResponseEntity<ErrorResponse> handleMailDeliveryFailure(MailDeliveryException exception) {
+		log.warn("Onboarding mail delivery failed: {}", exception.getMessage());
+		return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+				.body(new ErrorResponse(HttpStatus.SERVICE_UNAVAILABLE.value(), exception.getMessage(), List.of()));
+	}
+
 	@ExceptionHandler(Exception.class)
 	public ResponseEntity<ErrorResponse> handleUnexpected(Exception exception) {
 		log.error("Unexpected error", exception);

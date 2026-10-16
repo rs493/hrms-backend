@@ -18,4 +18,10 @@ public interface EmployeeRepository extends JpaRepository<Employee, Integer> {
 	List<Employee> findAllByOrderByEmployeeCodeAsc();
 
 	List<Employee> findByManagerIdOrderByEmployeeCodeAsc(Integer managerId);
+
+	boolean existsByDepartmentId(Integer departmentId);
+
+	boolean existsByDesignationId(Integer designationId);
+
+	boolean existsByLocationId(Integer locationId);
 }

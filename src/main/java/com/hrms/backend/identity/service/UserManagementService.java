@@ -1,5 +1,7 @@
 package com.hrms.backend.identity.service;
 
+import java.util.Optional;
+
 import com.hrms.backend.employee.entity.Employee;
 import com.hrms.backend.identity.entity.User;
 
@@ -13,6 +15,8 @@ public interface UserManagementService {
 
 	User getUserByEmail(String email);
 
+	Optional<User> findUserByEmail(String email);
+
 	boolean existsByEmail(String email);
 
 	void changePassword(Integer userId, String newPassword);
@@ -20,6 +24,8 @@ public interface UserManagementService {
 	void activateUser(Integer userId);
 
 	void deactivateUser(Integer userId);
+
+	void markUserInvited(Integer userId);
 
 	void lockUser(Integer userId);
 }
