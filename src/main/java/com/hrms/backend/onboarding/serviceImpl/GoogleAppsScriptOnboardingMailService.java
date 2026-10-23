@@ -15,6 +15,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.util.StringUtils;
 
+import com.hrms.backend.common.exception.MailDeliveryException;
 import com.hrms.backend.onboarding.config.GoogleAppsScriptRelayProperties;
 import com.hrms.backend.onboarding.service.OnboardingMailService;
 
@@ -69,9 +70,12 @@ public class GoogleAppsScriptOnboardingMailService implements OnboardingMailServ
 						"Google Apps Script relay rejected onboarding email for {}. error={}",
 						email,
 						outcome.error());
-				return;
+				throw new MailDeliveryException(
+						"Onboarding email relay rejected the message: " + outcome.error());
 			}
 			log.info("Onboarding email sent via Google Apps Script relay to {}", email);
+		} catch (MailDeliveryException exception) {
+			throw exception;
 		} catch (RuntimeException | IOException | InterruptedException exception) {
 			if (exception instanceof InterruptedException) {
 				Thread.currentThread().interrupt();
@@ -82,6 +86,9 @@ public class GoogleAppsScriptOnboardingMailService implements OnboardingMailServ
 							+ "Script Properties HRMS_RELAY_SECRET. Response ok:true is required for delivery.",
 					email,
 					exception.getClass().getSimpleName(),
+					exception);
+			throw new MailDeliveryException(
+					"Onboarding email relay failed: " + exception.getClass().getSimpleName(),
 					exception);
 		}
 	}

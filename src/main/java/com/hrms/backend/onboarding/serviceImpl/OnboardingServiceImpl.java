@@ -57,7 +57,7 @@ public class OnboardingServiceImpl implements OnboardingService {
 			"Invite created but email failed; invite was cancelled. Retry onboarding.";
 
 	private static final String RESEND_MAIL_FAILED_MESSAGE =
-			"Invite email failed; invite was cancelled. Retry onboarding or resend after fixing mail.";
+			"Invite email failed; invite was cancelled. Retry onboarding after fixing mail.";
 
 	private final EmployeeManagementService employeeManagementService;
 	private final UserManagementService userManagementService;
@@ -240,7 +240,9 @@ public class OnboardingServiceImpl implements OnboardingService {
 				|| employee.getStatus() != EmployeeStatus.INACTIVE) {
 			throw new ResourceConflictException("A user with this email already exists.");
 		}
-		if (userActivationTokenRepository.existsByUserUserIdAndUsedAtIsNotNull(existingUser.getUserId())) {
+		boolean hasUsedToken =
+				userActivationTokenRepository.existsByUserUserIdAndUsedAtIsNotNull(existingUser.getUserId());
+		if (hasUsedToken) {
 			throw new ResourceConflictException("A user with this email already exists.");
 		}
 
@@ -356,12 +358,11 @@ public class OnboardingServiceImpl implements OnboardingService {
 	}
 
 	private void invalidateUnusedTokens(Integer userId) {
-		Instant now = Instant.now();
 		List<UserActivationToken> tokens = userActivationTokenRepository.findByUserUserId(userId);
 		for (UserActivationToken token : tokens) {
 			if (!token.isUsed()) {
-				token.setUsedAt(now);
-				userActivationTokenRepository.save(token);
+				// Delete cancelled/rotated tokens so usedAt stays reserved for real activations.
+				userActivationTokenRepository.delete(token);
 			}
 		}
 	}

@@ -2,7 +2,10 @@ package com.hrms.backend.onboarding.serviceImpl;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.hrms.backend.common.exception.MailDeliveryException;
 
 import java.io.IOException;
 import java.io.OutputStream;
@@ -88,8 +91,12 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 		server.createContext("/exec", exchange ->
 				writeJson(exchange, 200, "{\"ok\":false,\"error\":\"email_send_failed\"}"));
 
-		service("relay-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("relay-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
+		assertTrue(exception.getMessage().contains("email_send_failed"));
 		assertTrue(output.toString().contains("email_send_failed"));
 		assertFalse(output.toString().contains("relay-secret"));
 	}
@@ -99,8 +106,12 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 		server.createContext("/exec", exchange ->
 				writeJson(exchange, 200, "{\"ok\":false,\"error\":\"unauthorized\"}"));
 
-		service("wrong-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("wrong-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
+		assertTrue(exception.getMessage().contains("unauthorized"));
 		assertTrue(output.toString().contains("unauthorized"));
 		assertFalse(output.toString().contains("wrong-secret"));
 	}
@@ -109,8 +120,12 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 	void sendTreatsInvalidJsonAsFailure(CapturedOutput output) {
 		server.createContext("/exec", exchange -> writeText(exchange, 200, "not-json"));
 
-		service("relay-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("relay-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
+		assertTrue(exception.getMessage().contains("invalid_json"));
 		assertTrue(output.toString().contains("invalid_json"));
 	}
 
@@ -118,8 +133,12 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 	void sendTreatsHttp4xxAsFailure(CapturedOutput output) {
 		server.createContext("/exec", exchange -> writeText(exchange, 400, "bad request"));
 
-		service("relay-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("relay-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
+		assertTrue(exception.getMessage().contains("http_400"));
 		assertTrue(output.toString().contains("http_400"));
 	}
 
@@ -127,8 +146,12 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 	void sendTreatsHttp5xxAsFailure(CapturedOutput output) {
 		server.createContext("/exec", exchange -> writeText(exchange, 502, "bad gateway"));
 
-		service("relay-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("relay-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
+		assertTrue(exception.getMessage().contains("http_502"));
 		assertTrue(output.toString().contains("http_502"));
 	}
 
@@ -160,20 +183,26 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 			exchange.close();
 		});
 
-		service("relay-secret").sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		MailDeliveryException exception = assertThrows(
+				MailDeliveryException.class,
+				() -> service("relay-secret")
+						.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x"));
 
-		assertTrue(output.toString().contains("redirect_missing_or_disallowed")
+		assertTrue(exception.getMessage().contains("redirect_missing_or_disallowed")
 				|| output.toString().contains("Blocked Google Apps Script redirect"));
 	}
 
 	@Test
-	void sendFailsSoftlyWhenUrlMissing(CapturedOutput output) {
+	void sendThrowsWhenUrlMissing(CapturedOutput output) {
 		GoogleAppsScriptRelayProperties properties = new GoogleAppsScriptRelayProperties();
 		properties.setSecret("relay-secret");
 		GoogleAppsScriptOnboardingMailService mailService =
 				new GoogleAppsScriptOnboardingMailService(properties);
 
-		mailService.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		assertThrows(
+				MailDeliveryException.class,
+				() -> mailService.sendOnboardingEmail(
+						"user@example.com", "http://localhost:3000/activate?token=x"));
 
 		assertTrue(output.toString().contains("HRMS_RELAY_URL")
 				|| output.toString().contains("relay send failed"));
@@ -181,13 +210,16 @@ class GoogleAppsScriptOnboardingMailServiceTest {
 	}
 
 	@Test
-	void sendFailsSoftlyWhenSecretMissing(CapturedOutput output) {
+	void sendThrowsWhenSecretMissing(CapturedOutput output) {
 		GoogleAppsScriptRelayProperties properties = new GoogleAppsScriptRelayProperties();
 		properties.setUrl(baseUrl + "/exec");
 		GoogleAppsScriptOnboardingMailService mailService =
 				new GoogleAppsScriptOnboardingMailService(properties);
 
-		mailService.sendOnboardingEmail("user@example.com", "http://localhost:3000/activate?token=x");
+		assertThrows(
+				MailDeliveryException.class,
+				() -> mailService.sendOnboardingEmail(
+						"user@example.com", "http://localhost:3000/activate?token=x"));
 
 		assertTrue(output.toString().contains("HRMS_RELAY_SECRET")
 				|| output.toString().contains("relay send failed"));

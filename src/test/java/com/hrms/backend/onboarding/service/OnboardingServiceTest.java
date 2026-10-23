@@ -327,6 +327,49 @@ class OnboardingServiceTest {
 	}
 
 	@Test
+	void onboard_reopensAfterMailFailCompensateWhenTokensWereInvalidated() {
+		OnboardingRequest request = request(RoleName.EMPLOYEE);
+		Employee inactiveEmployee = employee(10, "EMP001");
+		inactiveEmployee.setStatus(EmployeeStatus.INACTIVE);
+		User inactiveUser = user(20, "raja@hrms.com", inactiveEmployee);
+		inactiveUser.setStatus(UserStatus.INACTIVE);
+
+		Employee invitedEmployee = employee(10, "EMP001");
+		User invitedUser = user(20, "raja@hrms.com", invitedEmployee);
+
+		org.mockito.Mockito.doNothing().when(authorizationService).requirePermission("EMPLOYEE_CREATE");
+		when(roleService.getRoleByName(RoleName.EMPLOYEE)).thenReturn(new Role(RoleName.EMPLOYEE));
+		when(userManagementService.findUserByEmail("raja@hrms.com")).thenReturn(Optional.of(inactiveUser));
+		// Compensated invites delete unused tokens; usedAt must stay false so reopen is allowed.
+		when(userActivationTokenRepository.existsByUserUserIdAndUsedAtIsNotNull(20)).thenReturn(false);
+		when(employeeManagementService.updateEmployeeForReinvite(
+				eq(10),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any(),
+				any()))
+				.thenReturn(inactiveEmployee);
+		when(userManagementService.getUserById(20)).thenReturn(invitedUser);
+		when(employeeManagementService.getEmployeeById(10)).thenReturn(invitedEmployee);
+		when(userActivationTokenRepository.findByUserUserId(20)).thenReturn(List.of());
+		when(userActivationTokenRepository.save(any(UserActivationToken.class)))
+				.thenAnswer(invocation -> invocation.getArgument(0));
+
+		OnboardingResponse response = onboardingService.onboard(request);
+
+		assertEquals(20, response.getUserId());
+		verify(userManagementService).markUserInvited(20);
+		verify(employeeManagementService).markInactiveEmployeeInvited(10);
+	}
+
+	@Test
 	void onboard_reopensNeverActivatedInactiveInvite() {
 		OnboardingRequest request = request(RoleName.EMPLOYEE);
 		Employee inactiveEmployee = employee(10, "EMP001");
