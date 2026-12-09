@@ -11,4 +11,6 @@ public interface AuthenticationService {
 	AuthenticatedUserResponse getCurrentUser();
 
 	void logout(String accessToken);
+
+	AuthenticatedUserResponse loadActiveUserAccess(Integer userId);
 }

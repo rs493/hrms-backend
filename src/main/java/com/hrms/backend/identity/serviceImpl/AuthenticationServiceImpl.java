@@ -106,8 +106,13 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 	@Transactional(readOnly = true)
 	public AuthenticatedUserResponse getCurrentUser() {
 		Integer userId = authorizationService.getCurrentUserId();
-		User user = userRepository.findById(userId)
-				.orElseThrow(AuthenticationFailedException::new);
+		return loadActiveUserAccess(userId);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public AuthenticatedUserResponse loadActiveUserAccess(Integer userId) {
+		User user = userRepository.findById(userId).orElseThrow(AuthenticationFailedException::new);
 		if (user.getStatus() != UserStatus.ACTIVE) {
 			throw new AuthenticationFailedException();
 		}
@@ -117,8 +122,10 @@ public class AuthenticationServiceImpl implements AuthenticationService {
 				user.getEmail(),
 				roleNames(userRoles),
 				permissionCodes(userRoles),
-				null);
+				null
+		);
 	}
+
 
 	@Override
 	@Transactional

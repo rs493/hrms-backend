@@ -12,6 +12,8 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.stereotype.Component;
 import org.springframework.util.StringUtils;
 import org.springframework.web.filter.OncePerRequestFilter;
+import com.hrms.backend.identity.dto.AuthenticatedUserResponse;
+import com.hrms.backend.identity.service.AuthenticationService;
 
 import com.hrms.backend.identity.repository.JwtTokenRepository;
 
@@ -29,14 +31,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 	private final JwtService jwtService;
 	private final JwtTokenRepository jwtTokenRepository;
 	private final AuthCookieService authCookieService;
+	private final AuthenticationService authenticationService;
 
 	public JwtAuthenticationFilter(
 			JwtService jwtService,
 			JwtTokenRepository jwtTokenRepository,
-			AuthCookieService authCookieService) {
+			AuthCookieService authCookieService,
+			AuthenticationService authenticationService) {
 		this.jwtService = jwtService;
 		this.jwtTokenRepository = jwtTokenRepository;
 		this.authCookieService = authCookieService;
+		this.authenticationService = authenticationService;
 	}
 
 	@Override
@@ -59,37 +64,24 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 				SecurityContextHolder.clearContext();
 				log.warn("JWT authentication failed: token not found or revoked");
 				filterChain.doFilter(request, response);
-				return;
-			}
+			} else {
+				// Extract identity from the validated JWT
+				Integer userId = Integer.parseInt(claims.getSubject());
 
-			String userId = claims.getSubject();
-			String email = claims.get("email", String.class);
+				// Load current user status, roles and permissions
+				AuthenticatedUserResponse user = authenticationService.loadActiveUserAccess(userId);
 
-			@SuppressWarnings("unchecked")
-			List<String> roles = claims.get("roles", List.class);
-
-			@SuppressWarnings("unchecked")
-			List<String> permissions = claims.get("permissions", List.class);
-
-			if (StringUtils.hasText(userId)) {
 				List<SimpleGrantedAuthority> authorities = new ArrayList<>();
 
-				if (roles != null) {
-					roles.forEach(role ->
-							authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
-				}
+				// Use current database roles
+				user.getRoles().forEach(role -> authorities.add(new SimpleGrantedAuthority("ROLE_" + role)));
+				
+				// Use current database permissions
+				user.getPermissions().forEach(permission -> authorities.add(new SimpleGrantedAuthority("PERM_" + permission)));
 
-				if (permissions != null) {
-					permissions.forEach(permission ->
-							authorities.add(new SimpleGrantedAuthority("PERM_" + permission)));
-				}
-
-				UsernamePasswordAuthenticationToken authentication =
-						new UsernamePasswordAuthenticationToken(userId, null, authorities);
-				authentication.setDetails(email);
+				UsernamePasswordAuthenticationToken authentication = new UsernamePasswordAuthenticationToken(String.valueOf(userId), null, authorities);
+				authentication.setDetails(user.getEmail());
 				SecurityContextHolder.getContext().setAuthentication(authentication);
-			} else {
-				SecurityContextHolder.clearContext();
 			}
 		} catch (RuntimeException exception) {
 			SecurityContextHolder.clearContext();
