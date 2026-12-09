@@ -16,7 +16,8 @@ public class CorsProperties {
 			"http://localhost:3000,"
 					+ "https://hrms-frontend-nu-one.vercel.app,"
 					+ "https://hrms-frontend-git-main-java-c37a.vercel.app,"
-					+ "https://hrms-frontend-duiewa4ef-java-c37a.vercel.app";
+					+ "https://hrms-frontend-duiewa4ef-java-c37a.vercel.app"
+					+ "https://hrms-frontend-7c1ms5ay9-java-c37a.vercel.app/login";
 
 	public String getAllowedOrigins() {
 		return allowedOrigins;
