@@ -19,6 +19,7 @@ import com.hrms.backend.identity.entity.User;
 import com.hrms.backend.identity.enums.UserStatus;
 import com.hrms.backend.identity.repository.UserRepository;
 import com.hrms.backend.identity.service.UserManagementService;
+import com.hrms.backend.identity.repository.JwtTokenRepository;
 
 @Service
 public class UserManagementServiceImpl implements UserManagementService {
@@ -31,13 +32,16 @@ public class UserManagementServiceImpl implements UserManagementService {
 
 	private static final int INTERNAL_SECRET_BYTES = 32;
 
+	private final JwtTokenRepository jwtTokenRepository;
+
 	private final UserRepository userRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final SecureRandom secureRandom = new SecureRandom();
 
-	public UserManagementServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder) {
+	public UserManagementServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenRepository jwtTokenRepository) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
+		this.jwtTokenRepository = jwtTokenRepository;
 	}
 
 	@Override
@@ -117,6 +121,7 @@ public class UserManagementServiceImpl implements UserManagementService {
 		user.setPasswordHash(passwordEncoder.encode(newPassword));
 		user.setUpdatedAt(Instant.now());
 		userRepository.save(user);
+		jwtTokenRepository.deleteByUserId(userId);
 	}
 
 	@Override
@@ -152,6 +157,10 @@ public class UserManagementServiceImpl implements UserManagementService {
 		user.setStatus(status);
 		user.setUpdatedAt(Instant.now());
 		userRepository.save(user);
+
+		if (status != UserStatus.ACTIVE) {
+			jwtTokenRepository.deleteByUserId(userId);
+		}
 	}
 
 	private User requireUser(Integer userId) {
