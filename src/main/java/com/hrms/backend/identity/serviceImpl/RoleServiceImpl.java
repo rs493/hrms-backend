@@ -9,6 +9,7 @@ import java.util.Set;
 
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.security.access.AccessDeniedException;
 
 import com.hrms.backend.common.exception.InvalidRequestException;
 import com.hrms.backend.common.exception.ResourceConflictException;
@@ -46,6 +47,7 @@ public class RoleServiceImpl implements RoleService {
 	@Transactional
 	public Role createRole(RoleName roleName) {
 		requireRoleName(roleName);
+		protectSuperAdminRole(roleName);
 		if (roleRepository.existsByRoleName(roleName)) {
 			throw new ResourceConflictException("A role with this name already exists.");
 		}
@@ -79,6 +81,8 @@ public class RoleServiceImpl implements RoleService {
 	public Role updateRole(Integer roleId, RoleName roleName) {
 		requireRoleName(roleName);
 		Role role = requireRoleById(roleId);
+		protectSuperAdminRole(role.getRoleName());
+		protectSuperAdminRole(roleName);
 		if (role.getRoleName() == RoleName.SUPER_ADMIN && roleName != RoleName.SUPER_ADMIN) {
 			throw new InvalidRequestException("The SUPER_ADMIN role cannot be renamed.");
 		}
@@ -113,6 +117,8 @@ public class RoleServiceImpl implements RoleService {
 	@Override
 	@Transactional
 	public void assignRoleToUser(Integer userId, RoleName roleName) {
+		protectSuperAdminRole(roleName);
+		protectSuperAdminUser(userId);
 		User user = requireUser(userId);
 		Role role = getRoleByName(roleName);
 		if (userRoleRepository.existsByUser_UserIdAndRole_RoleId(user.getUserId(), role.getRoleId())) {
@@ -124,6 +130,8 @@ public class RoleServiceImpl implements RoleService {
 	@Override
 	@Transactional
 	public void removeRoleFromUser(Integer userId, RoleName roleName) {
+		protectSuperAdminRole(roleName);
+		protectSuperAdminUser(userId);
 		User user = requireUser(userId);
 		Role role = getRoleByName(roleName);
 		UserRole assignment = userRoleRepository.findByUser_UserId(user.getUserId()).stream()
@@ -160,6 +168,7 @@ public class RoleServiceImpl implements RoleService {
 		if (roleNames == null) {
 			throw new InvalidRequestException("Roles are required.");
 		}
+		protectSuperAdminUser(userId);
 		User user = requireUser(userId);
 		Set<RoleName> requestedNames = new LinkedHashSet<>(roleNames);
 		Set<Role> requestedRoles = new LinkedHashSet<>();
@@ -203,6 +212,18 @@ public class RoleServiceImpl implements RoleService {
 	private void requireRoleName(RoleName roleName) {
 		if (roleName == null) {
 			throw new InvalidRequestException("Role name is required.");
+		}
+	}
+
+	private void protectSuperAdminRole(RoleName roleName) {
+		if (roleName == RoleName.SUPER_ADMIN) {
+			throw new AccessDeniedException("The SUPER_ADMIN role is protected");
+		}
+	}
+
+	private void protectSuperAdminUser(Integer userId) {
+		if (hasRole(userId, RoleName.SUPER_ADMIN)) {
+			throw new AccessDeniedException("The SUPER_ADMIN user's roles cannot be modified.");
 		}
 	}
 }

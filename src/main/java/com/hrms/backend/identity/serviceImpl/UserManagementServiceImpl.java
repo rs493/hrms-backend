@@ -20,6 +20,9 @@ import com.hrms.backend.identity.enums.UserStatus;
 import com.hrms.backend.identity.repository.UserRepository;
 import com.hrms.backend.identity.service.UserManagementService;
 import com.hrms.backend.identity.repository.JwtTokenRepository;
+import org.springframework.security.access.AccessDeniedException;
+import com.hrms.backend.identity.enums.RoleName;
+import com.hrms.backend.identity.service.RoleService;
 
 @Service
 public class UserManagementServiceImpl implements UserManagementService {
@@ -37,11 +40,13 @@ public class UserManagementServiceImpl implements UserManagementService {
 	private final UserRepository userRepository;
 	private final PasswordEncoder passwordEncoder;
 	private final SecureRandom secureRandom = new SecureRandom();
+	private	final RoleService roleService;
 
-	public UserManagementServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenRepository jwtTokenRepository) {
+	public UserManagementServiceImpl(UserRepository userRepository, PasswordEncoder passwordEncoder, JwtTokenRepository jwtTokenRepository, RoleService roleService) {
 		this.userRepository = userRepository;
 		this.passwordEncoder = passwordEncoder;
 		this.jwtTokenRepository = jwtTokenRepository;
+		this.roleService = roleService;
 	}
 
 	@Override
@@ -154,6 +159,7 @@ public class UserManagementServiceImpl implements UserManagementService {
 
 	private void updateStatus(Integer userId, UserStatus status) {
 		User user = requireUser(userId);
+		protectSuperAdminStatus(userId, status);
 		user.setStatus(status);
 		user.setUpdatedAt(Instant.now());
 		userRepository.save(user);
@@ -185,6 +191,12 @@ public class UserManagementServiceImpl implements UserManagementService {
 		}
 		if (password.length() < PASSWORD_MIN_LENGTH || password.length() > PASSWORD_MAX_LENGTH) {
 			throw new InvalidRequestException("Password must be between 8 and 255 characters.");
+		}
+	}
+
+	private void protectSuperAdminStatus(Integer userId, UserStatus status) {
+		if (status != UserStatus.ACTIVE && roleService.hasRole(userId, RoleName.SUPER_ADMIN)) {
+			throw new AccessDeniedException("SUPER_ADMIN account status cannot be changed.");
 		}
 	}
 }

@@ -23,6 +23,8 @@ import com.hrms.backend.identity.repository.PermissionRepository;
 import com.hrms.backend.identity.repository.RolePermissionRepository;
 import com.hrms.backend.identity.service.PermissionService;
 import com.hrms.backend.identity.service.RoleService;
+import org.springframework.security.access.AccessDeniedException;
+import com.hrms.backend.identity.enums.RoleName;
 
 @Service
 public class PermissionServiceImpl implements PermissionService {
@@ -101,6 +103,7 @@ public class PermissionServiceImpl implements PermissionService {
 	@Transactional
 	public void assignPermissionToRole(Integer roleId, Integer permissionId) {
 		Role role = roleService.getRoleById(roleId);
+		protectSuperAdminPermissions(role);
 		Permission permission = requirePermissionById(permissionId);
 		if (rolePermissionRepository.existsByRole_RoleIdAndPermission_PermissionId(roleId, permissionId)) {
 			throw new ResourceConflictException("The role already has this permission.");
@@ -111,7 +114,8 @@ public class PermissionServiceImpl implements PermissionService {
 	@Override
 	@Transactional
 	public void removePermissionFromRole(Integer roleId, Integer permissionId) {
-		roleService.getRoleById(roleId);
+		Role role = roleService.getRoleById(roleId);
+		protectSuperAdminPermissions(role);
 		requirePermissionById(permissionId);
 		RolePermission assignment = rolePermissionRepository
 				.findByRole_RoleIdAndPermission_PermissionId(roleId, permissionId)
@@ -126,6 +130,7 @@ public class PermissionServiceImpl implements PermissionService {
 			throw new InvalidRequestException("Permission ids are required.");
 		}
 		Role role = roleService.getRoleById(roleId);
+		protectSuperAdminPermissions(role);
 		Set<Integer> requestedIds = new LinkedHashSet<>(permissionIds);
 		Set<Permission> requestedPermissions = new LinkedHashSet<>();
 		for (Integer permissionId : requestedIds) {
@@ -170,5 +175,11 @@ public class PermissionServiceImpl implements PermissionService {
 			throw new InvalidRequestException("Permission code is required.");
 		}
 		return permissionCode.trim().toUpperCase(Locale.ROOT);
+	}
+
+	private void protectSuperAdminPermissions(Role role) {
+		if (role.getRoleName() == RoleName.SUPER_ADMIN) {
+			throw new AccessDeniedException("SUPER_ADMIN permissions cannot be modified.");
+		}
 	}
 }
