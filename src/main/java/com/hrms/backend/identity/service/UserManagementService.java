@@ -28,4 +28,6 @@ public interface UserManagementService {
 	void markUserInvited(Integer userId);
 
 	void lockUser(Integer userId);
+
+	Optional<User> findUserByEmployeeId(Integer employeeId);
 }

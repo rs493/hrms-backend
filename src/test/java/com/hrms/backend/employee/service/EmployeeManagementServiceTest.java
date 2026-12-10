@@ -12,6 +12,9 @@ import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
 
+import com.hrms.backend.identity.service.AuthorizationService;
+import com.hrms.backend.identity.service.RoleService;
+import com.hrms.backend.identity.service.UserManagementService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -32,10 +35,13 @@ class EmployeeManagementServiceTest {
 
 	private final EmployeeRepository employeeRepository = org.mockito.Mockito.mock(EmployeeRepository.class);
 	private final DepartmentRepository departmentRepository = org.mockito.Mockito.mock(DepartmentRepository.class);
+	private final UserManagementService userManagementService = org.mockito.Mockito.mock(UserManagementService.class);
 	private final DesignationRepository designationRepository =
 			org.mockito.Mockito.mock(DesignationRepository.class);
 	private final OfficeLocationRepository officeLocationRepository =
 			org.mockito.Mockito.mock(OfficeLocationRepository.class);
+	private final RoleService roleService = org.mockito.Mockito.mock(RoleService.class);
+	private final AuthorizationService authorizationService = org.mockito.Mockito.mock(AuthorizationService.class);
 
 	private EmployeeManagementService employeeManagementService;
 
@@ -45,7 +51,10 @@ class EmployeeManagementServiceTest {
 				employeeRepository,
 				departmentRepository,
 				designationRepository,
-				officeLocationRepository);
+				officeLocationRepository,
+				userManagementService,
+				roleService,
+				authorizationService);
 	}
 
 	@Test

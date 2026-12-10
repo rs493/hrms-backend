@@ -6,7 +6,7 @@ import java.util.List;
 import com.hrms.backend.employee.entity.Employee;
 import com.hrms.backend.employee.enums.EmploymentType;
 
-public interface EmployeeManagementService {
+public interface 	EmployeeManagementService {
 
 	Employee createEmployee(
 			String employeeCode,
@@ -74,4 +74,12 @@ public interface EmployeeManagementService {
 			Integer managerId,
 			EmploymentType employmentType,
 			LocalDate joiningDate);
+
+	Employee getMyProfile();
+
+	Employee updateMyProfile(String phone);
+
+	List<Employee> getMyTeam();
+
+	Employee getMyTeamMember(Integer employeeId);
 }

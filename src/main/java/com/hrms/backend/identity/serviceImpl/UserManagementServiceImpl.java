@@ -157,6 +157,12 @@ public class UserManagementServiceImpl implements UserManagementService {
 		updateStatus(userId, UserStatus.LOCKED);
 	}
 
+	@Override
+	@Transactional(readOnly = true)
+	public Optional<User> findUserByEmployeeId(Integer employeeId) {
+		return userRepository.findByEmployee_EmployeeId(employeeId);
+	}
+
 	private void updateStatus(Integer userId, UserStatus status) {
 		User user = requireUser(userId);
 		protectSuperAdminStatus(userId, status);

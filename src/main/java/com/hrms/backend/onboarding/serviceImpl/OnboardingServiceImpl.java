@@ -13,6 +13,7 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 
+import com.hrms.backend.identity.entity.Role;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
@@ -215,7 +216,11 @@ public class OnboardingServiceImpl implements OnboardingService {
 				request.getJoiningDate());
 
 		User user = userManagementService.createInvitedAccount(request.getEmail(), employee);
-		roleService.assignRoleToUser(user.getUserId(), role);
+		roleService.assignRoleToUser(user.getUserId(), RoleName.EMPLOYEE);
+
+		if(role != RoleName.EMPLOYEE) {
+			roleService.assignRoleToUser(user.getUserId(), role);
+		}
 
 		String rawActivationToken = generateActivationToken();
 		persistActivationToken(user, rawActivationToken);
@@ -262,7 +267,8 @@ public class OnboardingServiceImpl implements OnboardingService {
 
 		employeeManagementService.markInactiveEmployeeInvited(updatedEmployee.getEmployeeId());
 		userManagementService.markUserInvited(existingUser.getUserId());
-		roleService.updateUserRoles(existingUser.getUserId(), Set.of(role));
+		Set<RoleName> roles = role == RoleName.EMPLOYEE ? Set.of(RoleName.EMPLOYEE) : Set.of(RoleName.EMPLOYEE, role);
+		roleService.updateUserRoles(existingUser.getUserId(), roles);
 		invalidateUnusedTokens(existingUser.getUserId());
 
 		User reopenedUser = userManagementService.getUserById(existingUser.getUserId());
@@ -369,15 +375,22 @@ public class OnboardingServiceImpl implements OnboardingService {
 
 	private RoleName requireAssignedOnboardableRole(Integer userId) {
 		List<RoleName> roles = roleService.getRolesForUser(userId);
-		for (RoleName role : roles) {
-			if (role == RoleName.ADMIN
-					|| role == RoleName.HR
-					|| role == RoleName.MANAGER
-					|| role == RoleName.EMPLOYEE) {
-				return role;
-			}
+
+		if (roles.contains(RoleName.SUPER_ADMIN)) {
+			throw new InvalidRequestException("SUPER_ADMIN cannot be onboarded");
 		}
-		throw new InvalidRequestException("User does not have an onboardable role for resend.");
+
+		List<RoleName> additionalRoles = roles.stream().filter(role -> role != RoleName.EMPLOYEE).toList();
+
+		if (additionalRoles.size() == 1) {
+			return additionalRoles.get(0);
+		}
+
+		if (additionalRoles.isEmpty() && roles.contains(RoleName.EMPLOYEE)) {
+			return RoleName.EMPLOYEE;
+		}
+
+		throw new InvalidRequestException("User does not have a valid role combination for resend.");
 	}
 
 	private RoleName requireOnboardableRole(RoleName role) {

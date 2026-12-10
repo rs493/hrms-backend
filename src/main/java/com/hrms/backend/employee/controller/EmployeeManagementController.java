@@ -20,6 +20,7 @@ import com.hrms.backend.employee.dto.EmployeeUpdateRequest;
 import com.hrms.backend.employee.entity.Employee;
 import com.hrms.backend.employee.service.EmployeeManagementService;
 import com.hrms.backend.identity.service.AuthorizationService;
+import com.hrms.backend.employee.dto.EmployeeSelfUpdateRequest;
 
 import jakarta.validation.Valid;
 
@@ -112,6 +113,26 @@ public class EmployeeManagementController {
 		authorizationService.requirePermission(EMPLOYEE_UPDATE_PERMISSION);
 		employeeManagementService.deactivateEmployee(employeeId);
 		return ResponseEntity.noContent().build();
+	}
+
+	@GetMapping("/employees/me")
+	public EmployeeResponse getMyProfile() {
+		return toResponse(employeeManagementService.getMyProfile());
+	}
+
+    @PatchMapping("/employees/me")
+	public EmployeeResponse updateMyProfile(@Valid @RequestBody EmployeeSelfUpdateRequest request) {
+		return toResponse(employeeManagementService.updateMyProfile(request.getPhone()));
+	}
+
+	@GetMapping("/employees/me/team")
+	public List<EmployeeResponse> getMyTeam() {
+		return employeeManagementService.getMyTeam().stream().map(this::toResponse).toList();
+	}
+
+	@GetMapping("/employees/me/team/{employeeId}")
+	public EmployeeResponse getMyTeamMember(@PathVariable Integer employeeId) {
+		return toResponse(employeeManagementService.getMyTeamMember(employeeId));
 	}
 
 	private EmployeeResponse toResponse(Employee employee) {

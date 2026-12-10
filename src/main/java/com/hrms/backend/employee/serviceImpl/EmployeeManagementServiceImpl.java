@@ -4,6 +4,12 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+import com.hrms.backend.identity.entity.Role;
+import com.hrms.backend.identity.entity.User;
+import com.hrms.backend.identity.enums.RoleName;
+import com.hrms.backend.identity.enums.UserStatus;
+import com.hrms.backend.identity.service.RoleService;
+import com.hrms.backend.identity.service.UserManagementService;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -19,6 +25,8 @@ import com.hrms.backend.employee.service.EmployeeManagementService;
 import com.hrms.backend.organization.repository.DepartmentRepository;
 import com.hrms.backend.organization.repository.DesignationRepository;
 import com.hrms.backend.organization.repository.OfficeLocationRepository;
+import com.hrms.backend.identity.service.AuthorizationService;
+import org.springframework.security.access.AccessDeniedException;
 
 @Service
 public class EmployeeManagementServiceImpl implements EmployeeManagementService {
@@ -33,16 +41,25 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 	private final DepartmentRepository departmentRepository;
 	private final DesignationRepository designationRepository;
 	private final OfficeLocationRepository officeLocationRepository;
+	private final UserManagementService userManagementService;
+	private final RoleService roleService;
+	private final AuthorizationService authorizationService;
 
 	public EmployeeManagementServiceImpl(
 			EmployeeRepository employeeRepository,
 			DepartmentRepository departmentRepository,
 			DesignationRepository designationRepository,
-			OfficeLocationRepository officeLocationRepository) {
+			OfficeLocationRepository officeLocationRepository,
+			UserManagementService userManagementService,
+			RoleService roleService,
+			AuthorizationService authorizationService) {
 		this.employeeRepository = employeeRepository;
 		this.departmentRepository = departmentRepository;
 		this.designationRepository = designationRepository;
 		this.officeLocationRepository = officeLocationRepository;
+		this.userManagementService = userManagementService;
+		this.roleService = roleService;
+		this.authorizationService = authorizationService;
 	}
 
 	@Override
@@ -166,9 +183,18 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 		if (employee.getStatus() != EmployeeStatus.ACTIVE) {
 			throw new InvalidRequestException("Only ACTIVE employees can be deactivated.");
 		}
+		List<Employee> reportingEmployees = employeeRepository.findByManagerIdAndStatusIn(employeeId, List.of(EmployeeStatus.ACTIVE, EmployeeStatus.INVITED));
+		reportingEmployees.forEach(reportingEmployee -> {
+			reportingEmployee.setManagerId(null);
+			reportingEmployee.setUpdatedAt(Instant.now());
+		});
+		employeeRepository.saveAll(reportingEmployees);
+
 		employee.setStatus(EmployeeStatus.INACTIVE);
 		employee.setUpdatedAt(Instant.now());
 		employeeRepository.save(employee);
+
+		userManagementService.findUserByEmployeeId(employeeId).ifPresent(user -> userManagementService.deactivateUser(user.getUserId()));
 	}
 
 	@Override
@@ -241,6 +267,44 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 				joiningDate);
 	}
 
+	@Override
+	@Transactional(readOnly = true)
+	public Employee getMyProfile() {
+		authorizationService.requirePermission("PROFILE_VIEW_SELF");
+		return requireCurrentEmployee();
+	}
+
+	@Override
+	@Transactional
+	public Employee updateMyProfile(String phone) {
+		authorizationService.requirePermission("PROFILE_UPDATE_SELF");
+		Employee employee = requireCurrentEmployee();
+		String normalizedPhone = normalizeRequiredText(phone, "phone", PHONE_MAX_LENGTH);
+		employee.setPhone(normalizedPhone);
+		employee.setUpdatedAt(Instant.now());
+		return employeeRepository.save(employee);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<Employee> getMyTeam() {
+		authorizationService.requirePermission("TEAM_VIEW");
+		Employee currentEmployee = requireCurrentEmployee();
+		return employeeRepository.findByManagerIdOrderByEmployeeCodeAsc(currentEmployee.getEmployeeId());
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public Employee getMyTeamMember(Integer employeeId) {
+		authorizationService.requirePermission("TEAM_VIEW");
+		Employee currentEmployee = requireCurrentEmployee();
+		Employee teamMember = requireEmployee(employeeId);
+		if (!currentEmployee.getEmployeeId().equals(teamMember.getManagerId())) {
+			throw new AccessDeniedException("The selected employee does not belong to your team.");
+		}
+		return teamMember;
+	}
+
 	private Employee requireEmployee(Integer employeeId) {
 		if (employeeId == null) {
 			throw new InvalidRequestException("Employee id is required.");
@@ -271,13 +335,38 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 		if (employeeId != null && managerId.equals(employeeId)) {
 			throw new InvalidRequestException("An employee cannot be their own manager.");
 		}
-		if (!employeeRepository.existsById(managerId)) {
-			throw new ResourceNotFoundException("Manager was not found.");
+
+		Employee managerEmployee = employeeRepository.findById(managerId).orElseThrow(() -> new ResourceNotFoundException("Manager was not found."));
+
+		if (managerEmployee.getStatus() != EmployeeStatus.ACTIVE) {
+			throw new InvalidRequestException("Manager must be an Active employee");
+		}
+
+		User managerUser = userManagementService.findUserByEmployeeId(managerId).orElseThrow(() -> new InvalidRequestException("Manager does not have a user account."));
+
+		if (managerUser.getStatus() != UserStatus.ACTIVE) {
+			throw new InvalidRequestException("Manager must be an Active user.");
+		}
+
+		if(!roleService.hasRole(managerUser.getUserId(), RoleName.MANAGER)) {
+			throw new InvalidRequestException("The selected employee does not have the MANAGER role.");
 		}
 	}
 
-	private String normalizeEmployeeCode(String employeeCode) {
-		return normalizeRequiredText(employeeCode, "Employee code", EMPLOYEE_CODE_MAX_LENGTH);
+	private Employee requireCurrentEmployee() {
+		Integer userId = authorizationService.getCurrentUserId();
+		User user = userManagementService.getUserById(userId);
+		Employee employee = user.getEmployee();
+
+		if(employee == null) {
+			throw new AccessDeniedException("No employee profile is associated with this user.");
+		}
+
+		if(employee.getStatus() != EmployeeStatus.ACTIVE) {
+			throw new AccessDeniedException(
+					"Employee profile is not active.");
+		}
+		return employee;
 	}
 
 	private String normalizeRequiredText(String value, String fieldLabel, int maxLength) {
@@ -290,6 +379,10 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 					fieldLabel + " must be at most " + maxLength + " characters.");
 		}
 		return normalized;
+	}
+
+	private String normalizeEmployeeCode(String employeeCode) {
+		return normalizeRequiredText(employeeCode, "Employee code", EMPLOYEE_CODE_MAX_LENGTH);
 	}
 
 	private void requireEmploymentType(EmploymentType employmentType) {
