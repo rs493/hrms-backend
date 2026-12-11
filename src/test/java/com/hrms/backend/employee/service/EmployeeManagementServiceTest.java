@@ -15,6 +15,7 @@ import java.util.Optional;
 import com.hrms.backend.identity.service.AuthorizationService;
 import com.hrms.backend.identity.service.RoleService;
 import com.hrms.backend.identity.service.UserManagementService;
+import com.hrms.backend.onboarding.repository.UserActivationTokenRepository;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -44,6 +45,7 @@ class EmployeeManagementServiceTest {
 	private final AuthorizationService authorizationService = org.mockito.Mockito.mock(AuthorizationService.class);
 
 	private EmployeeManagementService employeeManagementService;
+	private final UserActivationTokenRepository userActivationTokenRepository = org.mockito.Mockito.mock(UserActivationTokenRepository.class);
 
 	@BeforeEach
 	void setUp() {
@@ -54,7 +56,8 @@ class EmployeeManagementServiceTest {
 				officeLocationRepository,
 				userManagementService,
 				roleService,
-				authorizationService);
+				authorizationService,
+				userActivationTokenRepository);
 	}
 
 	@Test

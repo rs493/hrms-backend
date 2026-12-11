@@ -4,12 +4,14 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
 
+import com.hrms.backend.employee.dto.EmployeeResponse;
 import com.hrms.backend.identity.entity.Role;
 import com.hrms.backend.identity.entity.User;
 import com.hrms.backend.identity.enums.RoleName;
 import com.hrms.backend.identity.enums.UserStatus;
 import com.hrms.backend.identity.service.RoleService;
 import com.hrms.backend.identity.service.UserManagementService;
+import com.hrms.backend.onboarding.repository.UserActivationTokenRepository;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -33,6 +35,8 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 
 	private static final int EMPLOYEE_CODE_MAX_LENGTH = 30;
 
+	private final UserActivationTokenRepository userActivationTokenRepository;
+
 	private static final int NAME_MAX_LENGTH = 100;
 
 	private static final int PHONE_MAX_LENGTH = 20;
@@ -52,7 +56,8 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 			OfficeLocationRepository officeLocationRepository,
 			UserManagementService userManagementService,
 			RoleService roleService,
-			AuthorizationService authorizationService) {
+			AuthorizationService authorizationService,
+			UserActivationTokenRepository userActivationTokenRepository) {
 		this.employeeRepository = employeeRepository;
 		this.departmentRepository = departmentRepository;
 		this.designationRepository = designationRepository;
@@ -60,6 +65,7 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 		this.userManagementService = userManagementService;
 		this.roleService = roleService;
 		this.authorizationService = authorizationService;
+		this.userActivationTokenRepository = userActivationTokenRepository;
 	}
 
 	@Override
@@ -108,6 +114,44 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 	@Transactional(readOnly = true)
 	public Employee getEmployeeById(Integer employeeId) {
 		return requireEmployee(employeeId);
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public EmployeeResponse getEmployeeDetails(Integer employeeId) {
+		authorizationService.requirePermission("EMPLOYEE_VIEW");
+		Employee employee = requireEmployee(employeeId);
+
+		EmployeeResponse response = new EmployeeResponse(
+				employee.getEmployeeId(),
+				employee.getEmployeeCode(),
+				employee.getFirstName(),
+				employee.getLastName(),
+				employee.getPhone(),
+				employee.getDepartmentId(),
+				employee.getDesignationId(),
+				employee.getLocationId(),
+				employee.getShiftId(),
+				employee.getManagerId(),
+				employee.getEmploymentType(),
+				employee.getJoiningDate(),
+				employee.getStatus(),
+				employee.getCreatedAt(),
+				employee.getUpdatedAt()
+		);
+
+		if (authorizationService.hasPermission("ROLE_MANAGE")) {
+			userManagementService.findUserByEmployeeId(employeeId)
+					.ifPresent(user -> {
+						response.setUserId(user.getUserId());
+						response.setEmail(user.getEmail());
+						response.setUserStatus(user.getStatus());
+						response.setRoles(
+								roleService.getRolesForUser(user.getUserId())
+						);
+					});
+		}
+		return response;
 	}
 
 	@Override
@@ -303,6 +347,78 @@ public class EmployeeManagementServiceImpl implements EmployeeManagementService 
 			throw new AccessDeniedException("The selected employee does not belong to your team.");
 		}
 		return teamMember;
+	}
+
+	@Override
+	@Transactional
+	public void activateEmployee(Integer employeeId) {
+
+		authorizationService.requirePermission("EMPLOYEE_UPDATE");
+
+		Employee employee = requireEmployee(employeeId);
+
+		if (employee.getStatus() != EmployeeStatus.INACTIVE) {
+			throw new InvalidRequestException(
+					"Only INACTIVE employees can be activated."
+			);
+		}
+
+		User user = userManagementService
+				.findUserByEmployeeId(employeeId)
+				.orElseThrow(() -> new ResourceNotFoundException(
+						"Employee does not have a linked user account."
+				));
+
+		if (user.getStatus() != UserStatus.INACTIVE) {
+			throw new InvalidRequestException(
+					"Only INACTIVE user accounts can be reactivated."
+			);
+		}
+
+		boolean previouslyActivated = userActivationTokenRepository
+				.existsByUserUserIdAndUsedAtIsNotNull(user.getUserId());
+
+		if (!previouslyActivated) {
+			throw new InvalidRequestException(
+					"The employee has not completed account activation. "
+							+ "Please complete the onboarding process."
+			);
+		}
+
+		employee.setStatus(EmployeeStatus.ACTIVE);
+		employee.setUpdatedAt(Instant.now());
+
+		employeeRepository.save(employee);
+
+		userManagementService.activateUser(user.getUserId());
+	}
+
+	@Override
+	@Transactional(readOnly = true)
+	public List<Employee> getManagerOptions() {
+		boolean authorized =
+				authorizationService.hasPermission("EMPLOYEE_VIEW")
+						|| authorizationService.hasPermission("EMPLOYEE_CREATE")
+						|| authorizationService.hasPermission("EMPLOYEE_UPDATE")
+						|| authorizationService.hasPermission("ADMIN_CREATE")
+						|| authorizationService.hasPermission("HR_CREATE")
+						|| authorizationService.hasPermission("MANAGER_CREATE");
+
+		if(!authorized){
+			throw new AccessDeniedException("You do not have permission to view manager options.");
+		}
+
+		return employeeRepository
+				.findByStatusOrderByEmployeeCodeAsc(EmployeeStatus.ACTIVE)
+				.stream()
+				.filter(employee ->
+						userManagementService
+								.findUserByEmployeeId(employee.getEmployeeId())
+								.filter(user -> user.getStatus() == UserStatus.ACTIVE)
+								.filter(user-> roleService.hasRole(user.getUserId(), RoleName.MANAGER))
+								.isPresent()
+				)
+				.toList();
 	}
 
 	private Employee requireEmployee(Integer employeeId) {

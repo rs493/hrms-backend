@@ -27,5 +27,7 @@ public interface EmployeeRepository extends JpaRepository<Employee, Integer> {
 
 	boolean existsByLocationId(Integer locationId);
 
+	List<Employee> findByStatusOrderByEmployeeCodeAsc(EmployeeStatus status);
+
 	List<Employee> findByManagerIdAndStatusIn(Integer managerId, Collection<EmployeeStatus> statuses);
 }

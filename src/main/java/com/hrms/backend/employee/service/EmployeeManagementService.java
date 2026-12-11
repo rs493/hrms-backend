@@ -5,6 +5,7 @@ import java.util.List;
 
 import com.hrms.backend.employee.entity.Employee;
 import com.hrms.backend.employee.enums.EmploymentType;
+import com.hrms.backend.employee.dto.EmployeeResponse;
 
 public interface 	EmployeeManagementService {
 
@@ -22,6 +23,8 @@ public interface 	EmployeeManagementService {
 			LocalDate joiningDate);
 
 	Employee getEmployeeById(Integer employeeId);
+
+	EmployeeResponse getEmployeeDetails(Integer employeeId);
 
 	List<Employee> getAllEmployees();
 
@@ -82,4 +85,8 @@ public interface 	EmployeeManagementService {
 	List<Employee> getMyTeam();
 
 	Employee getMyTeamMember(Integer employeeId);
+
+	void activateEmployee(Integer employeeId);
+
+	List<Employee> getManagerOptions();
 }

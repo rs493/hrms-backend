@@ -2,9 +2,12 @@ package com.hrms.backend.employee.dto;
 
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 
 import com.hrms.backend.employee.enums.EmployeeStatus;
 import com.hrms.backend.employee.enums.EmploymentType;
+import com.hrms.backend.identity.enums.RoleName;
+import com.hrms.backend.identity.enums.UserStatus;
 
 public class EmployeeResponse {
 
@@ -38,9 +41,18 @@ public class EmployeeResponse {
 
 	private Instant updatedAt;
 
+	private Integer userId;
+
+	private String email;
+
+	private UserStatus userStatus;
+
+	private List<RoleName> roles;
+
 	public EmployeeResponse() {
 	}
 
+	// Existing constructor
 	public EmployeeResponse(
 			Integer employeeId,
 			String employeeCode,
@@ -57,6 +69,7 @@ public class EmployeeResponse {
 			EmployeeStatus status,
 			Instant createdAt,
 			Instant updatedAt) {
+
 		this.employeeId = employeeId;
 		this.employeeCode = employeeCode;
 		this.firstName = firstName;
@@ -72,6 +85,52 @@ public class EmployeeResponse {
 		this.status = status;
 		this.createdAt = createdAt;
 		this.updatedAt = updatedAt;
+	}
+
+	// Constructor with employee and user account details
+	public EmployeeResponse(
+			Integer employeeId,
+			String employeeCode,
+			String firstName,
+			String lastName,
+			String phone,
+			Integer departmentId,
+			Integer designationId,
+			Integer locationId,
+			Integer shiftId,
+			Integer managerId,
+			EmploymentType employmentType,
+			LocalDate joiningDate,
+			EmployeeStatus status,
+			Instant createdAt,
+			Instant updatedAt,
+			Integer userId,
+			String email,
+			UserStatus userStatus,
+			List<RoleName> roles) {
+
+		this(
+				employeeId,
+				employeeCode,
+				firstName,
+				lastName,
+				phone,
+				departmentId,
+				designationId,
+				locationId,
+				shiftId,
+				managerId,
+				employmentType,
+				joiningDate,
+				status,
+				createdAt,
+				updatedAt
+		);
+
+		this.userId = userId;
+		this.email = email;
+		this.userStatus = userStatus;
+		this.roles = roles;
 	}
 
 	public Integer getEmployeeId() {
@@ -158,7 +217,8 @@ public class EmployeeResponse {
 		return employmentType;
 	}
 
-	public void setEmploymentType(EmploymentType employmentType) {
+	public void setEmploymentType(
+			EmploymentType employmentType) {
 		this.employmentType = employmentType;
 	}
 
@@ -192,5 +252,37 @@ public class EmployeeResponse {
 
 	public void setUpdatedAt(Instant updatedAt) {
 		this.updatedAt = updatedAt;
+	}
+
+	public Integer getUserId() {
+		return userId;
+	}
+
+	public void setUserId(Integer userId) {
+		this.userId = userId;
+	}
+
+	public String getEmail() {
+		return email;
+	}
+
+	public void setEmail(String email) {
+		this.email = email;
+	}
+
+	public UserStatus getUserStatus() {
+		return userStatus;
+	}
+
+	public void setUserStatus(UserStatus userStatus) {
+		this.userStatus = userStatus;
+	}
+
+	public List<RoleName> getRoles() {
+		return roles;
+	}
+
+	public void setRoles(List<RoleName> roles) {
+		this.roles = roles;
 	}
 }

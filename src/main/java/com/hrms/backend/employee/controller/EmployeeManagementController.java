@@ -2,6 +2,7 @@ package com.hrms.backend.employee.controller;
 
 import java.util.List;
 
+import com.hrms.backend.employee.dto.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -13,15 +14,9 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
-
-import com.hrms.backend.employee.dto.EmployeeCreateRequest;
-import com.hrms.backend.employee.dto.EmployeeResponse;
-import com.hrms.backend.employee.dto.EmployeeUpdateRequest;
 import com.hrms.backend.employee.entity.Employee;
 import com.hrms.backend.employee.service.EmployeeManagementService;
 import com.hrms.backend.identity.service.AuthorizationService;
-import com.hrms.backend.employee.dto.EmployeeSelfUpdateRequest;
-
 import jakarta.validation.Valid;
 
 @RestController
@@ -71,7 +66,7 @@ public class EmployeeManagementController {
 	@GetMapping("/employees/{employeeId}")
 	public EmployeeResponse getEmployeeById(@PathVariable Integer employeeId) {
 		authorizationService.requirePermission(EMPLOYEE_VIEW_PERMISSION);
-		return toResponse(employeeManagementService.getEmployeeById(employeeId));
+		return employeeManagementService.getEmployeeDetails(employeeId);
 	}
 
 	@GetMapping("/employees/{employeeId}/manager")
@@ -115,6 +110,12 @@ public class EmployeeManagementController {
 		return ResponseEntity.noContent().build();
 	}
 
+	@PatchMapping("/employees/{employeeId}/activate")
+	public ResponseEntity<Void> activateEmployee(@PathVariable Integer employeeId) {
+		employeeManagementService.activateEmployee(employeeId);
+		return ResponseEntity.noContent().build();
+	}
+
 	@GetMapping("/employees/me")
 	public EmployeeResponse getMyProfile() {
 		return toResponse(employeeManagementService.getMyProfile());
@@ -128,6 +129,16 @@ public class EmployeeManagementController {
 	@GetMapping("/employees/me/team")
 	public List<EmployeeResponse> getMyTeam() {
 		return employeeManagementService.getMyTeam().stream().map(this::toResponse).toList();
+	}
+
+	@GetMapping("/employees/manager-options")
+	public List<ManagerOptionResponse> getManagerOptions() {
+		return employeeManagementService.getManagerOptions().stream().map(employee -> new ManagerOptionResponse(
+				employee.getEmployeeId(),
+				employee.getEmployeeCode(),
+				employee.getFirstName(),
+				employee.getLastName()
+		)).toList();
 	}
 
 	@GetMapping("/employees/me/team/{employeeId}")
