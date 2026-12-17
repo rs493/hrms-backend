@@ -415,7 +415,7 @@ public class OnboardingServiceImpl implements OnboardingService {
 		}
 	}
 
-	private String generateActivationToken() {
+	private String 	generateActivationToken() {
 		byte[] bytes = new byte[ACTIVATION_TOKEN_BYTES];
 		secureRandom.nextBytes(bytes);
 		return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
